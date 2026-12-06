@@ -1,0 +1,13 @@
+t3tui
+Copyright (c) 2026 t3tui contributors
+
+This program is not a fork of T3 Code. It is a separate terminal client that
+talks to a T3 Code server over its local HTTP and WebSocket API.
+
+T3 Code is developed by T3 Tools Inc. and published at
+https://github.com/pingdotgg/t3code under the MIT License:
+
+  Copyright (c) 2026 T3 Tools Inc.
+
+The MIT license text for T3 Code is the same grant as the MIT license shipped
+with t3tui (see LICENSE). No T3 Code source is copied into this repository.
