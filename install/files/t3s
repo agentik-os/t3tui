@@ -1,0 +1,126 @@
+#!/bin/zsh
+# t3s — T3 sessions on this Mac: login greeting + picker. Same file on every Mac.
+# Per-machine settings live in t3s.env next to the install prefix (T3S_NAME, T3S_URL).
+# Read-only on T3's data: reads its SQLite, and calls `t3 thread show|send` (only on request).
+#   t3s                  numbered picker (interactive)
+#   t3s ls [N]           list recent threads
+#   t3s show N|ID        latest messages of a thread
+#   t3s send N|ID TEXT   send a message to a thread
+#   t3s open [N|ID]      open T3 web (or one thread); prints the URL over SSH
+#   t3s --greeting       short banner used by the login shell
+emulate -L zsh
+setopt extended_glob no_nomatch
+[[ ${LC_ALL:-}${LC_CTYPE:-}${LANG:-} == *UTF-8* ]] || export LC_CTYPE=en_US.UTF-8
+
+_t3s_prefix() {
+  if [[ -n ${T3TUI_PREFIX:-} ]]; then print -r -- $T3TUI_PREFIX; return; fi
+  local invoked=$0
+  [[ $invoked == /* ]] || invoked=$PWD/$invoked
+  if [[ ${invoked:h:t} == bin ]]; then print -r -- ${invoked:h:h}; return; fi
+  print -r -- ${XDG_DATA_HOME:-$HOME/.local/share}/t3tui
+}
+_p=$(_t3s_prefix)
+for _e in "$HOME/.config/t3tui/t3s.env" "$_p/t3s.env" "$HOME/.local/share/t3tui/t3s.env"; do [[ -r $_e ]] && source "$_e" && break; done
+unset _e _p
+T3S_NAME=${T3S_NAME:-${HOST%%.*}}
+T3S_URL=${T3S_URL:-}
+T3_HOME=${T3CODE_HOME:-$HOME/.t3}
+DB=$T3_HOME/userdata/statev2.sqlite
+T3BIN=$HOME/.local/bin/t3; [[ -x $T3BIN ]] || T3BIN=$(whence -p t3)
+ENVID=""; [[ -r $T3_HOME/userdata/environment-id ]] && ENVID=$(<"$T3_HOME/userdata/environment-id")
+ENVID=${ENVID//[[:space:]]/}
+
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then c_b=$'\e[1m'; c_d=$'\e[2m'; c_c=$'\e[36m'; c_0=$'\e[0m'; else c_b=""; c_d=""; c_c=""; c_0=""; fi
+
+typeset -a ids projs titles ages
+_age() { local s=$1; if (( s < 60 )); then print -r -- "now"; elif (( s < 3600 )); then print -r -- "$(( s/60 )) min"; elif (( s < 86400 )); then print -r -- "$(( s/3600 )) h"; else print -r -- "$(( s/86400 )) j"; fi; }
+
+_load() {
+  ids=(); projs=(); titles=(); ages=()
+  [[ -r $DB ]] || return 1
+  local out a b c d
+  out=$(/usr/bin/sqlite3 -readonly -cmd '.timeout 800' -separator $'\t' "$DB" "SELECT t.thread_id, COALESCE(NULLIF(p.title,''),'-'), COALESCE(NULLIF(replace(replace(t.title,char(9),' '),char(10),' '),''),'(sans titre)'), CAST(strftime('%s','now')-strftime('%s',t.updated_at) AS INTEGER) FROM orchestration_v2_projection_threads t LEFT JOIN projection_projects p ON p.project_id=t.project_id WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.thread_id NOT LIKE 'thread:subagent:%' AND t.title NOT LIKE 'system:%' ORDER BY t.updated_at DESC LIMIT ${1:-8};" 2>/dev/null) || return 1
+  while IFS=$'\t' read -r a b c d; do
+    [[ -n $a ]] || continue
+    ids+=("$a"); projs+=("$b"); titles+=("${c% [(]*Terminal *[)]}"); ages+=("$(_age ${d:-0})")
+  done <<< "$out"
+  return 0
+}
+
+_render() {
+  local i w=${COLUMNS:-80} line room
+  (( w >= 50 )) || w=80
+  (( $#ids )) || { print -r -- " ${c_d}aucun fil${c_0}"; return 0; }
+  for (( i=1; i<=$#ids; i++ )); do
+    line=${titles[i]}
+    room=$(( w - 14 - ${#projs[i]} - ${#ages[i]} )); (( room > 12 )) || room=12
+    (( ${#line} > room )) && line="${line[1,room-1]}…"
+    printf ' %s%d%s  %s  %s%s · %s%s\n' "$c_c" $i "$c_0" "$line" "$c_d" "${projs[i]}" "${ages[i]}" "$c_0"
+  done
+}
+
+_header() { printf '%sT3%s · %s%s%s   %s%s%s\n' "$c_c" "$c_0" "$c_b" "$T3S_NAME" "$c_0" "$c_d" "$T3S_URL" "$c_0"; }
+
+_greeting() {
+  local down=""
+  /usr/bin/nc -z -w1 127.0.0.1 ${T3CODE_PORT:-3773} >/dev/null 2>&1 || down=" ${c_b}(serveur T3 arrêté)${c_0}"
+  print
+  _header
+  [[ -n $down ]] && print -r -- "$down"
+  if _load 5; then _render; fi
+  printf ' %st3s%s lire / ouvrir un fil  ·  %st3s open%s T3 web\n\n' "$c_b" "$c_0" "$c_b" "$c_0"
+}
+
+_ref() {  # N or thread id -> REPLY
+  local r=$1
+  if [[ $r == [0-9]## ]]; then _load 20 || return 1; REPLY=${ids[r]:-}; [[ -n $REPLY ]]
+  else REPLY=$r; [[ -n $REPLY ]]; fi
+}
+_turl() { print -r -- "${T3S_URL}${ENVID:+/$ENVID}${1:+/$1}"; }
+
+_show() {
+  _ref "${1:-}" || { print -u2 "t3s: fil introuvable ($1)"; return 1; }
+  local id=$REPLY
+  "$T3BIN" thread show --messages 3 "$id" 2>&1 | head -40
+  print -r -- "${c_d}$(_turl "$id")${c_0}"
+}
+_open() {
+  local id="" url
+  if [[ -n ${1:-} ]]; then _ref "$1" || { print -u2 "t3s: fil introuvable ($1)"; return 1; }; id=$REPLY; fi
+  url=$(_turl "$id")
+  if [[ -z ${SSH_CONNECTION:-} ]] && command -v open >/dev/null 2>&1; then open "$url" && print -r -- "ouvert: $url"
+  else print -r -- "$url"; print -r -- "${c_d}(ouvre ce lien sur ton iPhone / iPad / Mac, Tailscale allumé)${c_0}"; fi
+}
+
+_picker() {
+  [[ -t 0 && -t 1 ]] || { print -u2 "t3s: il faut un terminal (essaie: t3s ls)"; return 1; }
+  local ans
+  while true; do
+    _load 9 || { print -u2 "T3: fils illisibles ($DB)"; return 1; }
+    print; _header; _render
+    print -r -- " ${c_d}N lire · oN ouvrir · o T3 web · r rafraîchir · Entrée = shell${c_0}"
+    read -r "ans?> " || return 0
+    ans=${ans//[[:space:]]/}
+    case $ans in
+      ""|q|Q) return 0 ;;
+      r|R) continue ;;
+      o|O) _open ;;
+      [oO][0-9]##) _open "${ans[2,-1]}" ;;
+      [0-9]##) _show "$ans" ;;
+      *) print -u2 "?" ;;
+    esac
+  done
+}
+
+case ${1:-} in
+  --greeting) _greeting; exit 0 ;;
+  ""|pick) _picker ;;
+  ls|list) _load ${2:-15} || { print -u2 "T3: fils illisibles ($DB)"; exit 1; }; _header; _render ;;
+  show) _show "${2:-}" ;;
+  send) [[ -n ${2:-} && -n ${3:-} ]] || { print -u2 "usage: t3s send N|ID texte..."; exit 2; }
+        _ref "$2" || { print -u2 "t3s: fil introuvable ($2)"; exit 1; }
+        id=$REPLY; shift 2; "$T3BIN" thread send "$id" "$*" ;;
+  open) _open "${2:-}" ;;
+  -h|--help|help) sed -n '2,12p' "${(%):-%x}" | sed 's/^# \{0,1\}//' ;;
+  *) print -u2 "t3s: commande inconnue: $1 (t3s --help)"; exit 2 ;;
+esac
