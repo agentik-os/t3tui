@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" aria-label="T3 Switcher placeholder">
+  <rect width="960" height="540" rx="12" fill="#1c1c1e"/>
+  <rect width="960" height="52" rx="12" fill="#2a2a2d"/>
+  <circle cx="26" cy="26" r="6" fill="#ff5f57"/><circle cx="46" cy="26" r="6" fill="#febc2e"/><circle cx="66" cy="26" r="6" fill="#28c840"/>
+  <rect x="96" y="12" width="110" height="28" rx="9" fill="#ffffff22"/><circle cx="112" cy="26" r="4" fill="#38c773"/><text x="124" y="31" font-family="-apple-system,Helvetica" font-size="12.5" fill="#fff">Laptop</text>
+  <circle cx="232" cy="26" r="4" fill="#38c773"/><text x="244" y="31" font-family="-apple-system,Helvetica" font-size="12.5" fill="#bbb">Studio</text>
+  <text x="480" y="280" text-anchor="middle" font-family="-apple-system,Helvetica" font-size="18" fill="#888">T3 for the selected machine (placeholder, replace with a screenshot)</text>
+</svg>
