@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Tab in a native terminal returns to the menu after 200 ms instead of 350 ms (Tab Tab still sends a real tab).
+
 ## 0.6.2
 
 - **Live stream of a T3-driven turn.** While T3 itself runs the agent (no native terminal), the chat view now shows the work as it happens, in the style of the vendor CLI: `⏺ Bash(…)` with `⎿` output, tool calls, file edits, reasoning, partial answer text, retries and errors. It reads the T3 projection (the same source as the web app) every 0.7 s and only redraws on change. Ctrl-T takes over in the native terminal (it stops the T3 turn first). Enter on a running session opens this view instead of a prompt.

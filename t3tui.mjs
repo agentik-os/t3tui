@@ -18,7 +18,7 @@ import * as SET from './lib/t3settings.mjs';
 import { spawnSync } from 'node:child_process';
 const UTF8 = new StringDecoder('utf8');
 
-const VERSION = '0.6.2';
+const VERSION = '0.6.3';
 const APPDIR = path.dirname(fileURLToPath(import.meta.url));
 const TABPROXY = path.join(APPDIR, 'lib/tabproxy.py');
 const PY = ['/usr/bin/python3', '/opt/homebrew/bin/python3'].find(p => fs.existsSync(p));
@@ -1125,7 +1125,7 @@ async function attachT3Term(t) {
       if (rest.startsWith('\x1b[200~')) { pasting = true; o += '\x1b[200~'; i += 6; continue; }
       if (rest[0] === '\x1d' && t.onChord) { write(o); finish(); t.onChord(); return; }
       const tl = rest[0] === '\t' ? 1 : rest.startsWith('\x1b[9u') ? 4 : rest.startsWith('\x1b[9;1u') ? 6 : 0;
-      if (tl) { i += tl; if (pending) { clearTimeout(timer); pending = 0; o += '\t'; } else { pending = Date.now(); timer = setTimeout(() => { if (pending) toMenu(); }, 350); } continue; }
+      if (tl) { i += tl; if (pending) { clearTimeout(timer); pending = 0; o += '\t'; } else { pending = Date.now(); timer = setTimeout(() => { if (pending) toMenu(); }, 200); } continue; }
       if (pending) { clearTimeout(timer); pending = 0; write(o); return toMenu(); }
       const ch = String.fromCodePoint(rest.codePointAt(0)); o += ch; i += ch.length; }
     write(o); };
