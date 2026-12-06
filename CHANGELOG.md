@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2
+
+- **Live stream of a T3-driven turn.** While T3 itself runs the agent (no native terminal), the chat view now shows the work as it happens, in the style of the vendor CLI: `⏺ Bash(…)` with `⎿` output, tool calls, file edits, reasoning, partial answer text, retries and errors. It reads the T3 projection (the same source as the web app) every 0.7 s and only redraws on change. Ctrl-T takes over in the native terminal (it stops the T3 turn first). Enter on a running session opens this view instead of a prompt.
+- A Claude account whose seat proxy is down is no longer proposed by default in the new-session form; the first account that answers is.
+- Option 1 of `n` is described as the live native CLI.
+
+## 0.6.1
+
+- `update --push` finds an existing install on a remote host even when its launcher is a symlink in a legacy prefix (a shell-agnostic scan of `~/*/bin/t3tui`), instead of reporting “non installé”.
+
+## 0.6.0
+
+- **Native terminals.** Enter on a session opens the real vendor CLI (Claude Code, Codex, Hermès) inside a terminal that the T3 server holds: same account or `CLAUDE_CONFIG_DIR` as the thread, same native conversation id (`--resume` / `resume`). Tab returns to the menu and the CLI keeps running. `v` opens the T3 chat view. New sessions from `n` default to the native CLI (Ctrl-T in the form switches to the T3 chat).
+- A T3 thread and its native session are one row. If the same Claude conversation is already open in another terminal, t3tui warns instead of forking it.
+- **`/compte` (alias `/account`)**, also `Ctrl-]` in the native view: lists the instances of the same driver with health (5 h / week %, limited, excluded, suspended and why), switches the thread with `thread.model-selection.set` (same model), pins it so the rotor does not move it back (`p`, or `/compte auto` to release), and can resend the last unanswered message. In the native view it restarts the CLI on the new account and resumes when the accounts share a conversation store.
+- Terminal-only commands such as `/login` typed in the chat view jump to the native terminal and run there.
+- Rotation: a stale snapshot from the account proxy (older than 30 min) is "unknown", not an expired login. `rotor status` and `doctor` say so and probe the seat proxy; seats whose proxy is down are skipped by the rotor.
+- Archiving or deleting a session also closes its native terminal.
+
 ## 0.5.0
 
 First release intended for a public snapshot.

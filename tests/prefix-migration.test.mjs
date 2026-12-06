@@ -78,3 +78,10 @@ test('tracked files do not contain the private install prefix or jobs command pr
   }
   assert.deepEqual(hits, []);
 });
+
+test('remote update command also looks for a legacy launcher symlink', async () => {
+  const { remoteUpdateCommand } = await import('../lib/release.mjs');
+  const c = remoteUpdateCommand('.config/t3tui/release');
+  assert.match(c, /os\.listdir/);
+  assert.match(c, /update --bundle/);
+});

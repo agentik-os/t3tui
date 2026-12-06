@@ -18,7 +18,7 @@ import * as SET from './lib/t3settings.mjs';
 import { spawnSync } from 'node:child_process';
 const UTF8 = new StringDecoder('utf8');
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.2';
 const APPDIR = path.dirname(fileURLToPath(import.meta.url));
 const TABPROXY = path.join(APPDIR, 'lib/tabproxy.py');
 const PY = ['/usr/bin/python3', '/opt/homebrew/bin/python3'].find(p => fs.existsSync(p));
@@ -131,7 +131,7 @@ function liveTerminals(sync) {
     const pid = Number(a.pid) || 0; const bg = a.kind === 'background';
     if (pid && st.size && (!st.has(pid) || /^Z/.test(st.get(pid)))) continue;                       // process mort ou zombie (<defunct>)
     if (!pid && (a.state === 'blocked' || Date.now() - Number(a.startedAt || 0) > 7 * 86400e3)) continue; // fond sans pid : bloqué ou ancien
-    if (a.sessionId && !bg && pid) LIVE_NATIVE.set(a.sessionId, { pid, tty: 'Terminal' });
+    if (a.sessionId && !bg && pid && !(t3pid && underPid(pid, t3pid, pm))) LIVE_NATIVE.set(a.sessionId, { pid, tty: 'Terminal' });
     if ((a.name && t3titles.has(a.name)) || (a.sessionId && t3native.has(a.sessionId)) || (t3pid && underPid(pid, t3pid, pm))) continue; // c'est un fil T3 (déjà listé, par titre ou par session native)
     const busy = a.status === 'busy' || a.state === 'working';
     res.push({ live: true, claude: true, bg, blocked: a.state === 'blocked', id: `claude:${a.id || a.sessionId}`, cid: a.id || null, sid: a.sessionId, pid, kind: 'Claude', cwd: a.cwd,
@@ -201,7 +201,7 @@ let PROVIDERS = null; // [{id, driver, name, enabled, ready, models:[{slug,def}]
 async function loadProviders() {
   try {
     const v = await rpc('server.getConfig');
-    PROVIDERS = (v.providers || []).map(p => ({ id: p.instanceId, driver: p.driver, name: p.displayName || p.instanceId, enabled: p.enabled !== false, ready: p.status === 'ready',
+    PROVIDERS = (v.providers || []).map(p => ({ id: p.instanceId, driver: p.driver, name: p.displayName || p.instanceId, enabled: p.enabled !== false, ready: p.status === 'ready', group: p.continuation?.groupKey || '',
       models: (p.models || []).map(m => ({ slug: m.slug, def: !!(m.isDefault || m.default) })) }));
     try { fs.writeFileSync(path.join(CFGDIR, 'providers-cache.json'), JSON.stringify(PROVIDERS)); } catch {}
   } catch (e) { try { PROVIDERS = JSON.parse(fs.readFileSync(path.join(CFGDIR, 'providers-cache.json'), 'utf8')); } catch { PROVIDERS = []; } }
@@ -209,7 +209,7 @@ async function loadProviders() {
 function sessionKinds() {
   const lc = LC();
   const kinds = [
-    { key: 'claude', label: 'Claude', hint: 'fil T3 · visible sur T3 web et iPhone (compte au choix ← →)' },
+    { key: 'claude', label: 'Claude', hint: 'vrai Claude Code en direct (compte au choix ← →) · Ctrl-T = chat T3' },
     { key: 'cterm', label: 'Claude terminal', hint: 'vrai Claude Code en tâche de fond, attachable (claude attach)' },
     { key: 'codex', label: 'Codex', hint: 'OpenAI Codex' },
     { key: 'hermes', label: 'Hermès', hint: 'Hermes Agent (profil par défaut)' },
@@ -325,12 +325,12 @@ function loadTodos(tid) { // dernière liste de tâches (Claude TodoWrite, Codex
 const recent = (iso, min) => iso && Date.now() - Date.parse(iso) < min * 60000;
 function liveSubs(t) { const a = S.act.get(t.id); if (!a) return [];
   return a.subs.filter(x => /running|starting|queued/.test(x.status) ? (working(t) || recent(x.upd, 30)) : true); }
-function activityLines(t, PW, max = 6) {
+function activityLines(t, PW, max = 6, noTools = false) {
   const a = S.act.get(t.id); const L = [];
   for (const x of liveSubs(t).slice(0, 4)) { const run = /running|starting|queued/.test(x.status);
     const what = x.wf ? `workflow ${x.wf}` : (x.provider === 'claudeAgent' ? 'sous-agent' : 'tâche');
     L.push(`${run ? C.ye + '⚙' : C.gr + '✓'}${C.r} ${cut(`${what}${x.progress ? ' · ' + clean(x.progress) : (x.title ? ' · ' + clean(x.title) : '')}`, PW - 10)} ${C.d}${ago(x.upd)}${C.r}`); }
-  for (const x of (a?.tools || []).slice(0, 2)) L.push(`${C.cy}▸${C.r} ${C.d}${cut(clean(x.title || x.tool || x.type), PW - 2)}${C.r}`);
+  if (!noTools) for (const x of (a?.tools || []).slice(0, 2)) L.push(`${C.cy}▸${C.r} ${C.d}${cut(clean(x.title || x.tool || x.type), PW - 2)}${C.r}`);
   const td = S.todos.get(t.id) || [];
   if (td.some(x => x.st !== 'completed')) { const done = td.filter(x => x.st === 'completed').length; L.push(`${C.d}tâches ${done}/${td.length}${C.r}`);
     for (const x of td.filter(x => x.st !== 'completed').slice(0, 3)) L.push(` ${x.st === 'in_progress' ? C.ye + '◐' : C.d + '☐'}${C.r} ${cut(x.text, PW - 3)}`); }
@@ -348,7 +348,9 @@ const LOCAL_CMDS = [ // gérées par t3tui lui-même via l'API T3 (les vraies co
   { ins: '/clear', desc: 'repartir à zéro : nouvelle session, même compte et projet', kind: 'local' },
   { ins: '/rename', desc: 'renommer la session', kind: 'local' },
   { ins: '/stop', desc: 'arrêter le tour en cours', kind: 'local' },
-  { ins: '/terminal', desc: 'continuer une copie de cette conversation dans le vrai Claude Code (toutes les commandes natives)', kind: 'local', drivers: ['claudeAgent'] },
+  { ins: '/terminal', desc: 'ouvrir le vrai terminal natif de cette conversation (toutes les commandes natives) · /terminal copie = en fork', kind: 'local' },
+  { ins: '/compte', desc: 'changer de compte / instance dans cette conversation (état 5 h / semaine, épingle) · alias /account', kind: 'local' },
+  { ins: '/account', desc: 'alias de /compte', kind: 'local' },
   { ins: '/mode', desc: 'mode de permission (approval-required, auto-accept-edits, auto, full-access)', kind: 'local' },
   { ins: '/effort', desc: 'niveau de raisonnement pour cette session', kind: 'local' },
   { ins: '/approve', desc: 'accepter la demande en attente', kind: 'local' },
@@ -475,19 +477,61 @@ async function loadPreview(t) {
   let msgs = prev?.msgs || []; try { msgs = JSON.parse(r.out).messages || msgs; } catch {}
   S.preview.set(t.id, { upd: t.upd, msgs, loading: false }); draw();
 }
+// ───────────────────────── flux en direct d'un tour T3 (outils, texte partiel) ─────────────────────────
+// Quand T3 pilote lui-même l'agent (pas de terminal natif), on lit les éléments du tour dans la projection T3
+// (même source que l'app web) et on les montre comme le fait le vrai terminal : ⏺ Outil(args) / ⎿ sortie / texte au fil de l'eau.
+function loadStream(tid) {
+  const rows = sql(`SELECT i.type, i.status, json_extract(i.payload_json,'$.startedAt') st, json_extract(i.payload_json,'$.streaming') sm,
+      substr(json_extract(i.payload_json,'$.text'),1,2400) text, json_extract(i.payload_json,'$.toolName') tool,
+      substr(CASE json_type(i.payload_json,'$.input') WHEN 'text' THEN json_extract(i.payload_json,'$.input') ELSE json_extract(i.payload_json,'$.input') END,1,500) inp,
+      substr(CASE json_type(i.payload_json,'$.output') WHEN 'text' THEN json_extract(i.payload_json,'$.output') ELSE json_extract(i.payload_json,'$.output') END,-400) outp,
+      json_extract(i.payload_json,'$.fileName') fn, json_extract(i.payload_json,'$.title') title, json_extract(i.payload_json,'$.failure.message') fail,
+      json_extract(i.payload_json,'$.retry.attempt') ra, json_extract(i.payload_json,'$.retry.maxAttempts') rm, json_extract(i.payload_json,'$.message') msg
+    FROM orchestration_v2_projection_turn_items i
+    WHERE i.thread_id='${esc(tid)}' AND i.run_id=(SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id='${esc(tid)}' ORDER BY r.ordinal DESC LIMIT 1)
+      AND i.type NOT IN ('checkpoint','run_interrupt_request','run_interrupt_result','notification')
+    ORDER BY st, i.ordinal LIMIT 80`);
+  return rows || [];
+}
+function streamLines(items, W) {
+  const L = []; const one = x => clean(String(x ?? '')).replace(/\s+/g, ' ').trim();
+  const dot = st => st === 'failed' ? C.re + '⏺' : /running|pending|waiting/.test(st) ? C.ye + '⏺' : C.gr + '⏺';
+  let lastReason = -1; items.forEach((x, i) => { if (x.type === 'reasoning') lastReason = i; });
+  items.forEach((x, i) => {
+    const run = /running|pending|waiting/.test(x.status);
+    if (x.type === 'command_execution' && /^Preparing workspace/.test(String(x.inp || ''))) return;
+    if (x.type === 'user_message') { for (const l of wrap(String(x.text || ''), W - 3).slice(0, 4)) L.push(`${C.cy}${L.length && L[L.length - 1].startsWith(C.cy) ? ' ' : '❯'}${C.r} ${l}`); L.push(''); }
+    else if (x.type === 'reasoning') { if (i === lastReason && (run || x.sm)) L.push(`${C.d}✻ ${cut(one((x.text || '').split('\n').filter(Boolean).pop() || 'réflexion…'), W - 4)}${C.r}`); }
+    else if (x.type === 'assistant_message') { const ls = wrap(String(x.text || ''), W - 3); ls.forEach((l, j) => L.push(`${j ? ' ' : dot(x.status)}${C.r} ${l}`)); if (x.sm || run) L[L.length - 1] += `${C.ye}▍${C.r}`; L.push(''); }
+    else if (x.type === 'command_execution') { L.push(`${dot(x.status)}${C.r} ${C.b}Bash${C.r}${C.d}(${cut(one(x.inp), W - 12)})${C.r}`); const o = String(x.outp || '').split('\n').map(one).filter(Boolean).slice(-2); for (const l of o) L.push(`  ${C.d}⎿ ${cut(l, W - 6)}${C.r}`); if (run) L.push(`  ${C.d}⎿ en cours…${C.r}`); }
+    else if (x.type === 'dynamic_tool') { L.push(`${dot(x.status)}${C.r} ${C.b}${cut(one(x.tool || 'outil'), 28)}${C.r}${C.d}(${cut(one(x.inp), W - 36)})${C.r}`); const o = one(x.outp); if (o) L.push(`  ${C.d}⎿ ${cut(o, W - 6)}${C.r}`); else if (run) L.push(`  ${C.d}⎿ en cours…${C.r}`); }
+    else if (x.type === 'file_change') L.push(`${dot(x.status)}${C.r} ${C.b}Édition${C.r}${C.d}(${cut(one(x.fn), W - 14)})${C.r}`);
+    else if (x.type === 'subagent') L.push(`${C.d}⚙ ${cut(one(x.title || 'sous-agent'), W - 4)}${run ? ' …' : ''}${C.r}`);
+    else if (x.type === 'error') L.push(`${C.re}✗ ${cut(one(x.title || 'erreur') + (x.fail ? ' · ' + one(x.fail) : '') + (x.ra ? ` · essai ${x.ra}/${x.rm}` : ''), W - 4)}${C.r}`);
+    else if (x.type === 'system_notice') L.push(`${C.d}· ${cut(one(x.msg || x.title), W - 4)}${C.r}`);
+  });
+  return L;
+}
 function renderChat() {
   const W = cols(), H = rows(), c = S.chat; const t = c.t; const st = status(t); const L = [];
   L.push(header());
   L.push(`${C.b}${cut(t.title, W - 2)}${C.r}`);
   L.push(`${C.d}${cut(`${st.ic} ${st.txt} · ${provName(t.prov)} · ${t.model || ''} · ${t.project}`, W)}${C.r}`.replace(st.ic, `${st.col}${st.ic}${C.d}`));
   const inLines = wrap('> ' + c.input.text + '█', W - 1); const inH = Math.min(6, inLines.length);
-  const act = [...activityLines(t, W - 2, 5), ...rotLines(t, W - 2)].slice(0, 6);
+  const act = [...activityLines(t, W - 2, 5, working(t) && S.stream?.tid === t.id && S.stream.items.length > 0), ...rotLines(t, W - 2)].slice(0, 6);
   const sl = slashState(c); const slH = sl ? Math.min(8, Math.max(1, sl.items.length)) + 1 : 0;
   const bodyH = H - 3 - inH - 2 - act.length - slH;
   const body = [];
   for (const m of c.msgs) { body.push(m.role === 'user' ? `${C.cy}${C.b}Toi${C.r}` : `${C.gr}${C.b}Agent${C.r}`); for (const l of wrap(m.text || '', W - 1)) body.push(l); body.push(''); }
   if (!c.msgs.length) body.push(c.loading ? `${C.d}chargement…${C.r}` : `${C.d}(aucun message)${C.r}`);
-  if (working(t)) body.push(`${C.ye}● l’agent travaille…${C.r}`);
+  if (working(t)) {
+    const si = S.stream?.tid === t.id ? S.stream.items : [];
+    if (si.length) { let lu = -1; c.msgs.forEach((m, i) => { if (m.role === 'user') lu = i; });
+      // l'historique avant le tour en cours reste visible, puis le flux du tour (remplace le message partiel déjà dans c.msgs)
+      body.length = 0; for (const m of c.msgs.slice(0, Math.max(0, lu))) { body.push(m.role === 'user' ? `${C.cy}${C.b}Toi${C.r}` : `${C.gr}${C.b}Agent${C.r}`); for (const l of wrap(m.text || '', W - 1)) body.push(l); body.push(''); }
+      body.push(`${C.d}── tour en cours · flux en direct ──${C.r}`); body.push(...streamLines(si, W - 1)); }
+    else body.push(`${C.ye}● l’agent travaille…${C.r}`);
+  }
   const maxScroll = Math.max(0, body.length - bodyH); c.scroll = Math.min(c.scroll, maxScroll);
   const start = Math.max(0, body.length - bodyH - c.scroll);
   const view = body.slice(start, start + bodyH); while (view.length < bodyH) view.push('');
@@ -500,7 +544,7 @@ function renderChat() {
       const row = ` ${i === sl.sel ? '▸' : ' '} ${pad(cut(x.ins, 30), 30)} ${tag}${C.d}${cut(x.desc + (x.hint ? ' ' + x.hint : ''), W - 46)}${C.r}`; L.push(i === sl.sel ? `${C.i}${strip(row)}${C.r}` : row); } }
   L.push(S.msg && Date.now() - S.msgT < 6000 ? ` ${S.msg}` : `${C.d}${'─'.repeat(W)}${C.r}`);
   L.push(...inLines.slice(-inH));
-  L.push(footerLine(['Tab menu', 'Entrée envoyer', '/ commandes', 'Ctrl-J nouvelle ligne', 'PgUp/PgDn défiler', 'Ctrl-X stop', 'Ctrl-O lien'], ['Tab menu', 'Entrée', '/ cmd', 'Ctrl-X stop']));
+  L.push(footerLine(working(t) ? ['Tab menu', 'Ctrl-T terminal natif (arrête le tour)', 'Ctrl-X stop', 'PgUp/PgDn défiler'] : ['Tab menu', 'Entrée envoyer', '/ commandes', 'Ctrl-T terminal natif', 'Ctrl-J nouvelle ligne', 'PgUp/PgDn défiler', 'Ctrl-X stop'], ['Tab menu', 'Ctrl-T natif', 'Ctrl-X stop']));
   return L;
 }
 function renderPicker() {
@@ -508,7 +552,7 @@ function renderPicker() {
   const bodyH = H - 7; if (p.sel < p.top) p.top = p.sel; if (p.sel >= p.top + bodyH) p.top = p.sel - bodyH + 1;
   for (let i = p.top; i < Math.min(p.items.length, p.top + bodyH); i++) {
     const it = p.items[i]; const row = ` ${i === p.sel ? '▸' : ' '} ${p.numbers && i < 9 ? `${C.cy}${i + 1}${C.r} ` : ''}${pad(cut(it.label, 28), 28)} ${C.d}${cut(it.hint || '', W - 36)}${C.r}`;
-    L.push(i === p.sel ? `${C.i}${strip(row)}${C.r}` : row);
+    L.push(i === p.sel ? `${C.i}${strip(row)}${C.r}` : it.dim ? `${C.d}${strip(row)}${C.r}` : row);
   }
   while (L.length < H - 2) L.push('');
   L.push(S.msg && Date.now() - S.msgT < 6000 ? ` ${S.msg}` : '');
@@ -518,14 +562,14 @@ function renderPicker() {
 function renderForm() {
   const f = S.form, W = cols(), H = rows(); const L = [header(), `${C.d}${'─'.repeat(W)}${C.r}`];
   L.push(` ${C.b}Nouvelle session ${f.kindLabel}${C.r}`); L.push('');
-  const fields = f.kind === 'term' ? [['Projet', `${f.project.title}  ${C.d}(${f.project.root.replace(HOME, '~')})${C.r}`], ['Titre', f.title.text + (f.field === 'title' ? '█' : '') || '']] : [['Compte', f.prov ? `${f.prov.name}${f.provs.length > 1 ? '  ← →' : ''}` : '(aucun)'], ['Modèle', f.model || '?'], ['Projet', `${f.project.title}  ${C.d}(${f.project.root.replace(HOME, '~')})${C.r}`], ['Titre', f.title.text + (f.field === 'title' ? '█' : '') || ''], ['Message', '']];
+  const fields = f.kind === 'term' ? [['Projet', `${f.project.title}  ${C.d}(${f.project.root.replace(HOME, '~')})${C.r}`], ['Titre', f.title.text + (f.field === 'title' ? '█' : '') || '']] : [['Compte', f.prov ? `${f.prov.name}${f.provs.length > 1 ? '  ← →' : ''}` : '(aucun)'], ['Modèle', f.model || '?'], ['Projet', `${f.project.title}  ${C.d}(${f.project.root.replace(HOME, '~')})${C.r}`], ['Titre', f.title.text + (f.field === 'title' ? '█' : '') || ''], ...(f.kind === 'cterm' ? [] : [['Mode', f.native ? `${C.gr}terminal natif${C.r} ${C.d}(Ctrl-T : chat T3)${C.r}` : `chat T3 ${C.d}(Ctrl-T : terminal natif)${C.r}`]]), ['Message', '']];
   for (const [k, v] of fields) { const act = (k === 'Titre' && f.field === 'title') || (k === 'Message' && f.field === 'msg');
     L.push(` ${act ? C.cy + '▸' : ' '} ${pad(k, 8)}${C.r} ${k === 'Message' ? '' : v}`); }
   if (f.kind !== 'term') for (const l of wrap(f.msg.text + (f.field === 'msg' ? '█' : ''), W - 6).slice(-(H - 14))) L.push(`     ${l}`);
   while (L.length < H - 3) L.push('');
   L.push(` ${C.d}${f.kind === 'term' ? 'Shell dans le dossier du projet, tenu par T3 (survit à la déconnexion). Entrée crée et ouvre. Tab = retour au menu.' : f.kind === 'cterm' ? 'Titre = nom de la session. Message facultatif. Entrée crée la session et l’ouvre en plein écran.' : 'Le titre est facultatif (vide = titre automatique). Ctrl-P change de projet.'}${C.r}`);
   L.push(S.msg && Date.now() - S.msgT < 6000 ? ` ${S.msg}` : '');
-  L.push(footerLine(['↑↓ champ', 'Entrée lancer', 'Ctrl-J nouvelle ligne', 'Ctrl-P projet', '← → compte', 'Tab menu'], ['↑↓', 'Entrée lancer', 'Tab menu']));
+  L.push(footerLine(['↑↓ champ', 'Entrée lancer', 'Ctrl-J nouvelle ligne', 'Ctrl-P projet', '← → compte', 'Ctrl-T mode', 'Tab menu'], ['↑↓', 'Entrée lancer', 'Tab menu']));
   return L;
 }
 function renderHelp() {
@@ -533,12 +577,12 @@ function renderHelp() {
   const H = [
     ['Partout', ''], ['Tab', 'revenir au menu (depuis une conversation, un terminal Claude/Hermès, un formulaire) · dans la liste : rouvre la dernière session'],
     ['Tab Tab', 'dans un vrai terminal (Claude terminal, Hermès natif) : envoie une vraie tabulation à l’agent'], ['Échap Maj+Tab', 'jamais interceptés : ils vont toujours à l’agent'], ['', ''],
-    ['Liste', ''], ['↑ ↓  j k', 'choisir une session'], ['Entrée', 'ouvrir : fil T3 = lire + écrire · Claude terminal = plein écran (Tab revient)'], ['H', 'vue Hermès : profils, gateway, cron, kanban, conversations'], ['P', 'fournisseurs et comptes : état, 5 h / semaine, ajouter, supprimer, connexion, primaire, rotation'], ['n', 'nouvelle session : Claude, Claude terminal, Codex, Hermès, chaque fournisseur T3 activé, Terminal T3, shell'],
+    ['Liste', ''], ['↑ ↓  j k', 'choisir une session'], ['Entrée', 'ouvrir le VRAI terminal du fournisseur (Claude Code, Codex, Hermès) sur le même compte et la même conversation · Tab revient, la session continue'], ['v', 'vue chat T3 (lire / écrire dans le fil) · V masque l’aperçu'], ['H', 'vue Hermès : profils, gateway, cron, kanban, conversations'], ['P', 'fournisseurs et comptes : état, 5 h / semaine, ajouter, supprimer, connexion, primaire, rotation'], ['n', 'nouvelle session : Claude, Claude terminal, Codex, Hermès, chaque fournisseur T3 activé, Terminal T3, shell'],
     ['O', 'réglages T3 (permission, modèle, effort, raccourcis) · t3tui settings'],
     ['r', 'renommer (titre libre)'], ['a', 'titre automatique (T3 le régénère)'], ['x', 'archiver (récupérable avec A puis u)'], ['D', 'supprimer définitivement (demande « y »)'],
-    ['s', 'arrêter le tour en cours'], ['o', 'lien T3 web / iPhone de la session'], ['/', 'chercher'], ['p', 'filtrer par projet'], ['A', 'voir les archivés · u désarchive'], ['v', 'masquer / montrer l’aperçu'], ['⚙', 'workflow ou sous-agent en cours (détail dans l’aperçu)'],
+    ['s', 'arrêter le tour en cours'], ['o', 'lien T3 web / iPhone de la session'], ['/', 'chercher'], ['p', 'filtrer par projet'], ['A', 'voir les archivés · u désarchive'], ['⚙', 'workflow ou sous-agent en cours (détail dans l’aperçu)'],
     ['F5  Ctrl-R', 'rafraîchir'], ['q q', 'quitter vers le shell (les sessions continuent)'], ['', ''],
-    ['Session ouverte', ''], ['Entrée', 'envoyer le message'], ['/', 'commandes du fournisseur (Claude, Codex, Hermès…) · [t3tui] /model /plan /clear /terminal'], ['Ctrl-J', 'nouvelle ligne'], ['PgUp PgDn', 'défiler'], ['Ctrl-X', 'arrêter le tour'], ['Échap', 'efface la saisie (ne quitte jamais)'], ['', ''],
+    ['Session ouverte', ''], ['Ctrl-T', 'passer dans le terminal natif de cette conversation (/login, /usage, /resume… marchent)'], ['/compte', 'changer de compte dans la conversation (5 h / semaine, p épingle, r renvoie le message)'], ['Terminal natif', 'Ctrl-] = changer de compte (le CLI redémarre sur le nouveau compte et reprend la conversation si possible) · Tab = menu'], ['Entrée', 'envoyer le message'], ['/', 'commandes du fournisseur (Claude, Codex, Hermès…) · [t3tui] /model /plan /clear /terminal'], ['Ctrl-J', 'nouvelle ligne'], ['PgUp PgDn', 'défiler'], ['Ctrl-X', 'arrêter le tour'], ['Échap', 'efface la saisie (ne quitte jamais)'], ['', ''],
     ['Fournisseurs (P)', ''], ['a D r L', 'ajouter · supprimer (y, sauvegarde) · rafraîchir · connexion dans un terminal T3'], ['p f [ ] e', 'primaire · dans/hors rotation · ordre · activer/désactiver'], ['↻ ↩', 'basculement automatique de compte / retour au primaire (aperçu de la session)'], ['', ''],
     ['◈', 'session Hermès en cours (Discord, Telegram…) · Entrée la reprend'], ['', ''],
     ['/', 'commandes du fournisseur · [t3tui] /model /plan /mode /effort /approve /deny /mcp /terminal'],
@@ -589,12 +633,12 @@ function archiveCur() {
   if (t.live && !t.pid) { note(`${C.ye}Pas de process à fermer.${C.r}`); return draw(); }
   if (t.live) return ask(`Fermer ${t.kind} (pid ${t.pid}, ${t.tty}) ?`, 'Entrée/y = oui · autre touche = non', () => { try { process.kill(t.pid, 'SIGTERM'); note(`${C.gr}Signal envoyé à ${t.pid}.${C.r}`); } catch (e) { note(`${C.re}${e.message}${C.r}`); } setTimeout(() => { refresh(); draw(); }, 800); });
   if (S.archived) return;
-  ask(`Archiver « ${cut(t.title, 40)} » ?`, 'Entrée/y = oui · autre touche = non (récupérable : A puis u)', () => act('Archivage', async () => { if (working(t)) await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'archived from t3tui' }).catch(() => {}); if (TERMS.has(t.id)) await closeT3Term(t.id); await dispatch({ type: 'thread.archive', threadId: t.id }); note(`${C.gr}Archivé.${C.r}`); }));
+  ask(`Archiver « ${cut(t.title, 40)} » ?`, 'Entrée/y = oui · autre touche = non (récupérable : A puis u)', () => act('Archivage', async () => { if (working(t)) await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'archived from t3tui' }).catch(() => {}); if (TERMS.has(t.id)) await closeT3Term(t.id); if (NT[t.id]) { await closeT3Term(t.id, 'native'); delete NT[t.id]; saveNT(); } await dispatch({ type: 'thread.archive', threadId: t.id }); note(`${C.gr}Archivé.${C.r}`); }));
 }
 function unarchiveCur() { const t = cur(); if (!t || !S.archived) return; act('Désarchivage', async () => { await dispatch({ type: 'thread.unarchive', threadId: t.id }); note(`${C.gr}Désarchivé.${C.r}`); }); }
 function deleteCur() { const t = cur(); if (!t) return;
   if (t.live && t.bg) return ask(`Retirer « ${cut(t.title, 36)} » de la liste ?`, 'tape y (la conversation reste dans claude --resume)', () => act('Retrait', async () => { if (t.busy) await run(CLAUDE, ['stop', t.cid]); const r = await run(CLAUDE, ['rm', t.cid]); note(r.ok ? `${C.gr}Retirée.${C.r}` : `${C.re}${cut(r.err || r.out, 140)}${C.r}`); agentsCache.t = 0; }), true);
-  if (t.live) return; ask(`SUPPRIMER DÉFINITIVEMENT « ${cut(t.title, 36)} » ?`, 'tape y pour confirmer · autre touche = non', () => act('Suppression', async () => { if (working(t)) await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'deleted from t3tui' }).catch(() => {}); if (TERMS.has(t.id)) { await closeT3Term(t.id); TERMS.delete(t.id); saveTerms(); } await dispatch({ type: 'thread.delete', threadId: t.id }); S.preview.delete(t.id); note(`${C.gr}Supprimé.${C.r}`); }), true); }
+  if (t.live) return; ask(`SUPPRIMER DÉFINITIVEMENT « ${cut(t.title, 36)} » ?`, 'tape y pour confirmer · autre touche = non', () => act('Suppression', async () => { if (working(t)) await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'deleted from t3tui' }).catch(() => {}); if (TERMS.has(t.id)) { await closeT3Term(t.id); TERMS.delete(t.id); saveTerms(); } if (NT[t.id]) { await closeT3Term(t.id, 'native'); delete NT[t.id]; saveNT(); } await dispatch({ type: 'thread.delete', threadId: t.id }); S.preview.delete(t.id); note(`${C.gr}Supprimé.${C.r}`); }), true); }
 function stopThread(t) { if (!t || t.live) return; if (!working(t)) return note('Rien en cours sur cette session.'); act('Arrêt', async () => { await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'stopped from t3tui' }); note(`${C.gr}Arrêté.${C.r}`); }); }
 function linkThread(t) {
   if (!t || t.live) return; const u = turl(t.id);
@@ -619,7 +663,12 @@ function openForm(k) {
   const prov = defaultProvider(k.key); const proj = defaultProject();
   if (!proj) return note(`${C.re}Aucun projet T3 sur ce Mac.${C.r}`);
   S.form = { kind: k.key, kindLabel: k.label, provs: providersFor(k.key), prov, model: prov ? modelFor(k.key, prov) : null, project: proj, title: { text: '' }, msg: { text: '' }, field: 'title' };
+  S.form.native = nativeMode() && !!prov && !['cterm', 'term'].includes(k.key) && !!nativeSpec(prov.id, {});
   S.mode = 'form'; draw();
+  // un compte dont le proxy est arrêté ne peut pas répondre : on propose d'office le premier qui répond
+  if (prov && provDriver(prov.id) === 'claudeAgent') { const f0 = S.form; ROT.proxyProbeCached().then(px => { const down = new Set((px || []).filter(x => !x.up).flatMap(x => x.providers));
+    if (S.form !== f0 || !down.has(f0.prov?.id)) return; const alt = f0.provs.find(p => !down.has(p.id)); if (!alt) return;
+    f0.prov = alt; f0.model = modelFor(f0.kind, alt); f0.native = nativeMode() && !!nativeSpec(alt.id, {}) && !['cterm', 'term'].includes(f0.kind); note(`${C.ye}${provName(prov.id)} injoignable (proxy de comptes) → ${provName(alt.id)}.${C.r}`); draw(); }).catch(() => {}); }
 }
 function pickProject(after) {
   const ps = loadProjects();
@@ -629,6 +678,7 @@ function pickProject(after) {
 async function launchForm() {
   const f = S.form; const msg = f.msg.text.trim();
   if (f.kind === 'term') return createT3Term(f);
+  if (f.native && f.kind !== 'cterm') { if (!f.prov || !f.model) return note(`${C.re}Fournisseur ou modèle introuvable.${C.r}`); CONF[f.kind] = { ...(CONF[f.kind] || {}), provider: f.prov.id }; saveConf(); return createNativeSession(f, msg); }
   if (!msg && f.kind !== 'cterm') return note(`${C.ye}Écris le premier message pour l’agent.${C.r}`);
   if (!f.prov || !f.model) return note(`${C.re}Fournisseur ou modèle introuvable.${C.r}`);
   CONF[f.kind] = { ...(CONF[f.kind] || {}), provider: f.prov.id }; CONF.lastProject = f.project.id; saveConf();
@@ -729,9 +779,12 @@ function slashState(c) { // la palette s'affiche quand la saisie commence par / 
 function ensureSlash(c) { const key = `${c.t.prov}|${c.t.root || ''}`; if (slashCache.has(key) || c.slashLoading) return;
   c.slashLoading = true; loadSlash(c.t.prov, c.t.root || undefined).then(() => { c.slashLoading = false; draw(); }, () => { c.slashLoading = false; }); }
 async function localSlash(c, text) { // commandes /model /plan /clear /rename /stop /terminal gérées par t3tui (API T3)
-  const m = text.match(/^\/(model|plan|clear|rename|stop|terminal|mode|effort|approve|deny|mcp)(?:\s+([\s\S]*))?$/); if (!m) return false;
+  { const tok = text.trim().split(/\s+/)[0]; const list = slashCache.get(`${c.t.prov}|${c.t.root || ''}`)?.list || []; const it = list.find(x => x.ins === tok && x.kind === 'term');
+    if (it && nativeCapable(c.t) && nativeSpec(c.t.prov, {})) { c.input.text = ''; c.slash = null; closeChat(); openNative(c.t, { autoType: text.trim(), takeover: true }); return true; } }
+  const m = text.match(/^\/(model|plan|clear|rename|stop|terminal|mode|effort|approve|deny|mcp|compte|account)(?:\s+([\s\S]*))?$/); if (!m) return false;
   const [, cmd, arg = ''] = m; c.input.text = ''; c.slash = null; const t = c.t;
   if (cmd === 'stop') { stopThread(t); return true; }
+  if (cmd === 'compte' || cmd === 'account') { await compteCommand(c, arg); return true; }
   if (cmd === 'rename') { if (!arg.trim()) { c.input.text = '/rename '; note('Écris le nouveau titre après /rename.'); draw(); return true; }
     await act('Renommage', async () => { await dispatch({ type: 'thread.metadata.update', threadId: t.id, title: arg.trim().slice(0, 120) }); c.t = { ...c.t, title: arg.trim() }; note(`${C.gr}Renommé.${C.r}`); }); S.mode = 'chat'; draw(); return true; }
   if (cmd === 'plan') { const cur = sql(`SELECT json_extract(payload_json,'$.interactionMode') m FROM orchestration_v2_projection_threads WHERE thread_id='${esc(t.id)}'`)?.[0]?.m || 'default';
@@ -766,7 +819,8 @@ async function localSlash(c, text) { // commandes /model /plan /clear /rename /s
     note(names.length ? `MCP : ${names.join(', ')}` : 'Aucun serveur MCP publié par T3 pour ce fournisseur. /terminal ouvre l’interface native.');
     draw(); return true;
   }
-  if (cmd === 'terminal') { if (provDriver(t.prov) !== 'claudeAgent' || !CLAUDE) { note('/terminal : seulement pour les sessions Claude.'); draw(); return true; }
+  if (cmd === 'terminal' && !/^copie|fork/.test(arg.trim())) { if (!nativeCapable(t) || !nativeSpec(t.prov, {})) { note('/terminal : pas de terminal natif pour ce fournisseur.'); draw(); return true; } closeChat(); openNative(t, { takeover: true }); return true; }
+  if (cmd === 'terminal') { if (provDriver(t.prov) !== 'claudeAgent' || !CLAUDE) { note('/terminal copie : seulement pour les sessions Claude.'); draw(); return true; }
     const sid = sql(`SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') sid FROM orchestration_v2_projection_provider_threads WHERE thread_id='${esc(t.id)}' AND driver='claudeAgent' ORDER BY last_run_ordinal DESC LIMIT 1`)?.[0]?.sid;
     if (!sid) { note(`${C.re}Conversation Claude introuvable pour ce fil (envoie d’abord un message).${C.r}`); draw(); return true; }
     const cwd = t.root && fs.existsSync(t.root) ? t.root : HOME; clearTimeout(c.timer);
@@ -1056,8 +1110,8 @@ async function attachT3Term(t) {
   S.last = { kind: 'chat', t }; let ws;
   try { ws = await wsOpen(); } catch (e) { note(`${C.re}${e.message}${C.r}`); draw(); return; }
   suspendTui(); process.stdin.setRawMode(true); process.stdin.resume();
-  out(`\x1b[2J\x1b[H${C.d}── ${clean(t.title)} · terminal T3 · Tab = retour au menu · Tab Tab = tabulation · exit = fermer ──${C.r}\r\n`);
-  const cwd = t.root && fs.existsSync(t.root) ? t.root : HOME; const base = { threadId: t.id, terminalId: 'default' };
+  out(`\x1b[2J\x1b[H${C.d}── ${clean(t.title)} · ${t.nativeLabel ? `${t.nativeLabel} natif (terminal T3)` : 'terminal T3'} · Tab = menu · Tab Tab = tabulation${t.onChord ? ' · Ctrl-] = compte' : ''} ──${C.r}\r\n`);
+  const cwd = t.root && fs.existsSync(t.root) ? t.root : HOME; const base = { threadId: t.id, terminalId: t.terminalId || 'default' };
   let n = 100, done = false, pending = 0, pasting = false, timer = null; const dec = new StringDecoder('utf8');
   const send = (tag, payload) => { try { ws.send(JSON.stringify({ _tag: 'Request', id: String(++n), tag, payload, headers: [] })); } catch {} };
   const write = data => { if (data) send('terminal.write', { ...base, data }); };
@@ -1069,6 +1123,7 @@ async function attachT3Term(t) {
     while (i < sIn.length) { const rest = sIn.slice(i);
       if (pasting) { const e = rest.indexOf('\x1b[201~'); if (e < 0) { o += rest; break; } o += rest.slice(0, e + 6); i += e + 6; pasting = false; continue; }
       if (rest.startsWith('\x1b[200~')) { pasting = true; o += '\x1b[200~'; i += 6; continue; }
+      if (rest[0] === '\x1d' && t.onChord) { write(o); finish(); t.onChord(); return; }
       const tl = rest[0] === '\t' ? 1 : rest.startsWith('\x1b[9u') ? 4 : rest.startsWith('\x1b[9;1u') ? 6 : 0;
       if (tl) { i += tl; if (pending) { clearTimeout(timer); pending = 0; o += '\t'; } else { pending = Date.now(); timer = setTimeout(() => { if (pending) toMenu(); }, 350); } continue; }
       if (pending) { clearTimeout(timer); pending = 0; write(o); return toMenu(); }
@@ -1078,7 +1133,9 @@ async function attachT3Term(t) {
     if (j._tag === 'Ping') { try { ws.send('{"_tag":"Pong"}'); } catch {} return; }
     if (j._tag === 'Chunk') { try { ws.send(JSON.stringify({ _tag: 'Ack', requestId: j.requestId })); } catch {}
       for (const v of j.values || []) {
-        if (v.type === 'snapshot') { if (v.snapshot?.history) out(v.snapshot.history); if (t.initCmd && !t.initDone) { t.initDone = true; setTimeout(() => write(t.initCmd + '\r'), 400); } }
+        if (v.type === 'snapshot') { if (v.snapshot?.history) out(v.snapshot.history); const fresh = !String(v.snapshot?.history || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim();
+          if (t.initCmd && !t.initDone && (!t.initIfEmpty || fresh)) { t.initDone = true; setTimeout(() => write(t.initCmd + '\r'), 400); if (t.afterMsg) setTimeout(() => write(t.afterMsg + '\r'), t.afterDelay || 6000); }
+          if (t.autoType && !t.autoDone) { t.autoDone = true; setTimeout(() => write(t.autoType + '\r'), t.initDone && t.initCmd ? 9000 : 700); } }
         else if (v.type === 'output' && v.data) out(v.data);
         else if (v.type === 'exited' || v.status === 'exited') return finish(`${C.d}Terminal T3 terminé (exit). Entrée dessus le relance.${C.r}`);
       } return; }
@@ -1087,7 +1144,150 @@ async function attachT3Term(t) {
   ws.send(JSON.stringify({ _tag: 'Request', id: '1', tag: 'terminal.attach', payload: { ...base, cwd, cols: process.stdout.columns, rows: process.stdout.rows, restartIfNotRunning: true, resume: true, maxHistoryBytes: 200000 }, headers: [] }));
   process.stdin.on('data', onIn); process.stdout.on('resize', onResize);
 }
-async function closeT3Term(id) { try { const ws = await wsOpen(); ws.send(JSON.stringify({ _tag: 'Request', id: '1', tag: 'terminal.close', payload: { threadId: id, terminalId: 'default', deleteHistory: true }, headers: [] })); setTimeout(() => { try { ws.close(); } catch {} }, 800); } catch {} }
+async function closeT3Term(id, terminalId = 'default') { try { const ws = await wsOpen(); ws.send(JSON.stringify({ _tag: 'Request', id: '1', tag: 'terminal.close', payload: { threadId: id, terminalId, deleteHistory: true }, headers: [] })); setTimeout(() => { try { ws.close(); } catch {} }, 800); } catch {} }
+
+// ───────────────────────── terminaux natifs des fournisseurs (Entrée = le vrai CLI) ─────────────────────────
+// Entrée sur une session ouvre le vrai terminal du fournisseur (Claude Code, Codex, Hermès) dans un terminal tenu par T3 :
+// même compte (--settings du siège), même conversation native (--resume), Tab revient au menu, la session continue en fond.
+// La vue chat T3 reste sur `v`. Toutes les commandes natives (/login, /usage, /resume…) marchent en direct.
+const NT_FILE = path.join(CFGDIR, 'native-terms.json');
+let NT = {}; try { NT = JSON.parse(fs.readFileSync(NT_FILE, 'utf8')); } catch {}
+const saveNT = () => { try { fs.writeFileSync(NT_FILE, JSON.stringify(NT)); } catch {} };
+const shq = a => /^[\w@%+=:,./~-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`;
+const nativeMode = () => CONF.nativeDefault !== false && process.env.T3TUI_NATIVE !== '0';
+function hermesProfileOf(provId) { const a = readSettings().providerInstances?.[provId]?.config?.commandArgs || []; const i = a.findIndex(x => x === '-p' || x === '--profile'); return i >= 0 ? a[i + 1] : ''; }
+// -> { bin, args, label, afterMsg? } ou null (pas de CLI natif pour ce fournisseur)
+function nativeSpec(provId, o = {}) {
+  const p = (PROVIDERS || []).find(x => x.id === provId); const drv = p?.driver || '';
+  if (drv === 'claudeAgent') { if (!CLAUDE) return null;
+    const args = [...seatArgs(provId), '--dangerously-skip-permissions']; if (o.sid) args.push('--resume', o.sid); if (o.model) args.push('--model', o.model); if (o.msg) args.push(o.msg);
+    return { bin: CLAUDE, args, label: 'Claude Code' }; }
+  if (drv === 'codex') { const b = which('codex'); if (!b) return null;
+    const args = o.sid ? ['resume', o.sid] : [...(o.model ? ['-m', o.model] : []), ...(o.msg ? [o.msg] : [])];
+    return { bin: b, args, label: 'Codex' }; }
+  if (drv === 'acpRegistry' && /hermes/i.test(provId) && HERMES) { const prof = hermesProfileOf(provId);
+    return { bin: HERMES, args: [...(prof ? ['-p', prof] : []), ...(o.sid ? ['--resume', o.sid] : [])], label: prof ? `Hermès ${prof}` : 'Hermès', afterMsg: o.sid ? '' : (o.msg || '') }; }
+  return null;
+}
+const nativeCmd = sp => `exec ${[sp.bin, ...sp.args].map(shq).join(' ')}`;
+function nativeSidOf(t) {
+  return nativeOf(t) || sql(`SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') sid FROM orchestration_v2_projection_provider_threads WHERE thread_id='${esc(t.id)}' ORDER BY last_run_ordinal DESC LIMIT 1`)?.[0]?.sid || '';
+}
+// retrouve l'id de conversation Claude d'un terminal natif qui vient de démarrer (fichier ~/.claude/sessions/<pid>.json)
+function captureSid(id, since, cwd, tries = 25) {
+  const dir = path.join(HOME, '.claude/sessions');
+  const tick = () => { try { for (const f of fs.readdirSync(dir)) { if (!/^\d+\.json$/.test(f)) continue; const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (j.kind !== 'interactive' || !j.sessionId || Number(j.startedAt || 0) < since - 2000 || (cwd && j.cwd && path.resolve(j.cwd) !== path.resolve(cwd))) continue;
+      if (NT[id] && !NT[id].sid) { NT[id].sid = j.sessionId; saveNT(); } return; } } catch {} if (--tries > 0) setTimeout(tick, 2000); };
+  setTimeout(tick, 3000);
+}
+const nativeCapable = t => !!t && !t.live && !t.rt && !t.hgw && !t.summary && !TERMS.has(t.id);
+async function openNative(t, o = {}) {
+  if (!nativeCapable(t)) return openChat(t, o.force);
+  const nt = NT[t.id]; const prov = nt?.prov || t.prov;
+  const sid = nt?.sid || nativeSidOf(t); const model = t.model || nt?.model;
+  const spec = nativeSpec(prov, { sid, model });
+  if (!spec) { note(`${C.ye}Pas de terminal natif pour ${provName(prov)} — vue chat T3.${C.r}`); return openChat(t, o.force); }
+  if (!nt && !o.force) {
+    const ln = sid && LIVE_NATIVE.get(sid);
+    if (ln) return ask('Cette conversation est déjà ouverte dans un Terminal — en ouvrir une 2e la fork.', `pid ${ln.pid} : mieux vaut y retourner (fenêtre Terminal). Entrée/y = ouvrir quand même ici · autre touche = rester dans le menu`, () => openNative(t, { ...o, force: true }));
+    if (working(t) && !o.takeover) { note(`${C.ye}Tour T3 en cours — flux direct. Ctrl-T = terminal natif (arrête le tour).${C.r}`); return openChat(t, true); }
+    if (working(t)) return ask('L’agent T3 travaille encore sur cette conversation.', 'Entrée/y = l’arrêter puis ouvrir le terminal natif · autre touche = rester', async () => { try { await dispatch({ type: 'thread.stop', threadId: t.id, reason: 'native terminal' }); } catch {} openNative(t, { ...o, force: true }); });
+    // un seul processus doit tenir la conversation native : on libère la session que T3 garde en mémoire
+    try { await dispatch({ type: 'thread.session.stop', threadId: t.id, createdAt: new Date().toISOString() }); } catch {}
+  }
+  const cwd = t.root && fs.existsSync(t.root) ? t.root : (nt?.cwd || HOME);
+  const since = Date.now(); if (!nt) NT[t.id] = { kind: spec.label, prov, sid, cwd, model, title: t.title }; else NT[t.id].prov = prov; saveNT();
+  if (!sid && spec.label === 'Claude Code') captureSid(t.id, since, cwd);
+  S.last = { kind: 'chat', t, native: true };
+  return attachT3Term({ ...t, root: cwd, terminalId: 'native', initCmd: nativeCmd(spec), initIfEmpty: true, nativeLabel: spec.label, afterMsg: spec.afterMsg, autoType: o.autoType,
+    onChord: () => openAccountPicker({ ...t, prov }, { native: true }) });
+}
+async function createNativeSession(f, msg) {
+  const spec = nativeSpec(f.prov.id, { model: f.model, msg: (f.kind === 'claude' || f.kind === 'codex' || /^prov:/.test(f.kind)) ? msg : '' });
+  if (!spec) return note(`${C.ye}Pas de terminal natif pour ${f.kindLabel}. Ctrl-T = chat T3.${C.r}`);
+  if (spec.afterMsg !== undefined && msg) spec.afterMsg = msg;
+  const threadId = 'mcp:' + crypto.randomUUID(); const title = f.title.text.trim() || (msg ? msg.split('\n')[0].slice(0, 50) : `${f.project.title} · ${new Date().toTimeString().slice(0, 5)}`);
+  S.busy = `Ouverture du terminal natif ${spec.label}`; draw();
+  try { await dispatch({ type: 'thread.create', threadId, projectId: f.project.id, title, modelSelection: { instanceId: f.prov.id, model: f.model || f.prov.models?.[0]?.slug },
+      runtimeMode: SET.defaultRuntimeMode({ home: HOME, t3home: T3HOME, cfgdir: CFGDIR }), interactionMode: 'default', branch: null, worktreePath: null, createdBy: 'user', creationSource: 'web' });
+  } catch (e) { S.busy = ''; note(`${C.re}${cut(e.message, 150)}${C.r}`); draw(); return; }
+  const cwd = f.project.root && fs.existsSync(f.project.root) ? f.project.root : HOME; const since = Date.now();
+  NT[threadId] = { kind: spec.label, prov: f.prov.id, sid: '', cwd, model: f.model, title }; saveNT(); CONF.lastProject = f.project.id; saveConf();
+  if (spec.label === 'Claude Code') captureSid(threadId, since, cwd);
+  S.busy = ''; S.mode = 'list'; refresh();
+  attachT3Term({ id: threadId, title, root: cwd, prov: f.prov.id, model: f.model, terminalId: 'native', initCmd: nativeCmd(spec), initIfEmpty: true, nativeLabel: spec.label, afterMsg: spec.afterMsg, afterDelay: 7000,
+    onChord: () => openAccountPicker({ id: threadId, title, root: cwd, prov: f.prov.id, model: f.model }, { native: true }) });
+}
+
+// ───────────────────────── /compte : changer de compte dans une conversation ─────────────────────────
+// Liste les comptes / instances du MÊME fournisseur avec leur santé, bascule le fil (thread.model-selection.set, même modèle),
+// l'épingle pour que la rotation ne le déplace pas aussitôt, et peut renvoyer le dernier message resté sans réponse.
+const DENY_WHY = { role: 'réservé à un rôle', capped: 'plafond hebdo atteint', suspended: 'suspendu', reserved: 'réservé' };
+async function accountRows(t) {
+  const driver = provDriver(t.prov); const rot = ROT.loadRotation(); const down = new Set((await ROT.proxyProbe().catch(() => [])).filter(x => !x.up).flatMap(x => x.providers));
+  const curG = (PROVIDERS || []).find(x => x.id === t.prov)?.group || '';
+  const rows = provRows().filter(r => r.driver === driver && (driver === 'claudeAgent' || r.id === t.prov || driver !== 'acpRegistry'));
+  return rows.map(r => { const g = (PROVIDERS || []).find(x => x.id === r.id)?.group || '';
+    let off = '';
+    if (!r.enabled) off = r.deny ? (DENY_WHY[r.deny] || r.deny) : 'désactivé / suspendu';
+    else if (r.deny) off = `exclu : ${DENY_WHY[r.deny] || r.deny}`;
+    else if (down.has(r.id)) off = 'proxy de comptes arrêté';
+    else if (!r.ready) off = 'pas prêt';
+    const same = !curG || !g || g === curG;
+    return { ...r, off, same, cur: r.id === t.prov }; })
+    .sort((a, b) => (a.cur ? -1 : b.cur ? 1 : 0) || (!!a.off - !!b.off) || (a.ci < 0 ? 99 : a.ci) - (b.ci < 0 ? 99 : b.ci));
+}
+async function switchAccount(t, row, o = {}) {
+  const p2 = (PROVIDERS || []).find(x => x.id === row.id); const ms = p2?.models || [];
+  const model = ms.find(m => m.slug === t.model)?.slug || modelFor(provDriver(row.id) === 'claudeAgent' ? 'claude' : 'x', p2) || ms[0]?.slug || t.model;
+  await dispatch({ type: 'thread.model-selection.set', threadId: t.id, modelSelection: { instanceId: row.id, model } });
+  ROT.forgetMoved(t.id); if (o.pin !== false) ROT.pinThread(t.id, row.id); else ROT.unpinThread(t.id);
+  ROT.logEvent({ thread: t.id, kind: 'manual', from: t.prov, to: row.id, reason: `/compte${o.pin !== false ? ' (épinglé 24 h)' : ''}`, resent: !!o.resendText });
+  if (NT[t.id]) { NT[t.id].prov = row.id; NT[t.id].model = model; saveNT(); }
+  if (o.resendText) await t3(['thread', 'send', t.id, '-'], o.resendText, 30000);
+  return model;
+}
+function lastUnanswered(c) { const m = c?.msgs || []; const last = m[m.length - 1]; return last && last.role === 'user' ? String(last.text || '') : ''; }
+async function openAccountPicker(t, o = {}) {
+  const c = o.chat || null; const driver = provDriver(t.prov);
+  if (!driver) { note('/compte : fournisseur inconnu pour cette session.'); draw(); return; }
+  if (o.native) { S.pickerBack = 'list'; }
+  S.busy = 'Lecture de l’état des comptes'; draw();
+  let rows; try { rows = await accountRows(t); } finally { S.busy = ''; }
+  const unanswered = lastUnanswered(c); const opt = { pin: true, resend: !!unanswered };
+  const label = r => `${r.cur ? '◀ ' : '  '}${r.name}${r.off ? ' ✗' : ''}`;
+  const hint = r => r.off ? `${r.off}` : `${r.state}${r.usage ? ' · ' + r.usage : ''}${r.same ? '' : ' · ⚠ historique non repris (autre dossier de conversations)'}`;
+  const mk = () => rows.map(r => ({ label: label(r), hint: hint(r), dim: !!r.off, row: r }));
+  const finishSwitch = async (row, native) => {
+    try { const model = await switchAccount(t, row, { pin: opt.pin, resendText: opt.resend && !native ? unanswered : '' });
+      if (c) c.t = { ...c.t, prov: row.id, model };
+      note(`${C.gr}Compte : ${row.name}${opt.pin ? ' (épinglé, la rotation ne le déplace plus)' : ''}${opt.resend && unanswered && !native ? ' · message renvoyé' : ''}.${C.r}`);
+      if (native) { await closeT3Term(t.id, 'native'); setTimeout(() => openNative({ ...t, prov: row.id, model }, { force: true }), 700); return; }
+    } catch (e) { note(`${C.re}${cut(String(e.message || e).replace(/\s+/g, ' '), 150)}${C.r}`); }
+    S.mode = c ? 'chat' : 'list'; if (c) pollChat(); draw();
+  };
+  const pickRow = async it => { const r = it.row;
+    if (r.off) { note(`${C.ye}${r.name} : ${r.off}.${C.r}`); draw(); return; }
+    if (r.cur) { note('Déjà sur ce compte.'); draw(); return; }
+    if (o.native && !r.same) return ask(`Reprise impossible : ${r.name} n’a pas le même dossier de conversations.`, 'Entrée/y = relancer une conversation neuve sur ce compte (l’ancienne reste intacte) · autre = annuler', () => { NT[t.id] && (NT[t.id].sid = ''); saveNT(); finishSwitch(r, true); });
+    finishSwitch(r, !!o.native); };
+  const title = () => `Compte pour « ${cut(t.title || '', 36)} » — ${provName(t.prov)} · p épingler : ${opt.pin ? 'oui' : 'non'}${unanswered ? ` · r renvoyer le dernier message : ${opt.resend ? 'oui' : 'non'}` : ''}`;
+  S.picker = { title: title(), sel: Math.max(0, rows.findIndex(r => !r.off && !r.cur)), top: 0, items: mk(), onPick: pickRow, extraKeys: ['p épingler', ...(unanswered ? ['r renvoyer'] : [])],
+    onKey: (raw, k) => { if (raw === 'p') { opt.pin = !opt.pin; S.picker.title = title(); return true; } if (raw === 'r' && unanswered) { opt.resend = !opt.resend; S.picker.title = title(); return true; } return false; },
+    onCancel: () => { S.mode = c ? 'chat' : 'list'; S.pickerBack = null; draw(); } };
+  S.mode = 'picker'; draw();
+}
+async function compteCommand(c, arg) {
+  const t = c.t; const want = arg.trim();
+  if (want === 'auto' || want === 'unpin') { ROT.unpinThread(t.id); note(`${C.gr}Épinglage retiré : la rotation automatique reprend la main.${C.r}`); draw(); return; }
+  if (want) { const rows = await accountRows(t); const r = rows.find(x => x.id === want || x.name.toLowerCase() === want.toLowerCase() || x.id.endsWith('-' + want) || x.acct === want);
+    if (!r) { note(`${C.re}Compte « ${want} » introuvable. /compte sans argument les liste.${C.r}`); draw(); return; }
+    if (r.off) { note(`${C.ye}${r.name} : ${r.off}.${C.r}`); draw(); return; }
+    try { const un = lastUnanswered(c); const model = await switchAccount(t, r, { pin: true, resendText: un }); c.t = { ...c.t, prov: r.id, model }; note(`${C.gr}Compte : ${r.name} (épinglé)${un ? ' · message renvoyé' : ''}.${C.r}`); pollChat(); } catch (e) { note(`${C.re}${cut(String(e.message || e).replace(/\s+/g, ' '), 150)}${C.r}`); }
+    draw(); return; }
+  return openAccountPicker(t, { chat: c });
+}
 
 // ───────────────────────── fournisseurs + rotation automatique (P) ─────────────────────────
 // Liste tous les fournisseurs T3 et comptes Claude avec leur état ; ajouter, supprimer (sauvegarde avant),
@@ -1583,6 +1783,7 @@ function onKey(k, raw) {
     if (k === 'up' || raw === 'k') p.sel = Math.max(0, p.sel - 1);
     else if (k === 'down' || raw === 'j') p.sel = Math.min(p.items.length - 1, p.sel + 1);
     else if (k === 'enter') return p.onPick(p.items[p.sel]);
+    else if (p.onKey && p.onKey(raw, k, p.items[p.sel])) { draw(); return; }
     else if (p.numbers && /^[1-9]$/.test(raw || '') && Number(raw) <= p.items.length) return p.onPick(p.items[Number(raw) - 1]);
     draw(); return;
   }
@@ -1590,8 +1791,9 @@ function onKey(k, raw) {
     const f = S.form;
     if (k === 'esc' || k === 'tab') { S.mode = 'list'; draw(); return; }
     if (k === 'btab' || k === 'up' || k === 'down') { f.field = f.field === 'msg' ? 'title' : 'msg'; draw(); return; }
-    if (k === 'left' || k === 'right') { if (f.provs.length > 1) { const i = f.provs.findIndex(p => p.id === f.prov.id); f.prov = f.provs[(i + (k === 'left' ? -1 : 1) + f.provs.length) % f.provs.length]; f.model = modelFor(f.kind, f.prov); } draw(); return; }
+    if (k === 'left' || k === 'right') { if (f.provs.length > 1) { const i = f.provs.findIndex(p => p.id === f.prov.id); f.prov = f.provs[(i + (k === 'left' ? -1 : 1) + f.provs.length) % f.provs.length]; f.model = modelFor(f.kind, f.prov); if (f.native && !nativeSpec(f.prov.id, {})) f.native = false; } draw(); return; }
     if (k === 'C-p') return pickProject();
+    if (k === 'C-t') { if (f.prov && nativeSpec(f.prov.id, {}) && !['cterm', 'term'].includes(f.kind)) f.native = !f.native; else note('Pas de terminal natif pour ce choix.'); draw(); return; }
     if (k === 'enter') { if (f.field === 'title' && f.kind !== 'term') { f.field = 'msg'; draw(); return; } launchForm(); return; }
     editKey(f.field === 'msg' ? f.msg : f.title, f.field === 'title' && k === 'C-j' ? 'none' : k, raw); draw(); return;
   }
@@ -1602,7 +1804,7 @@ function onKey(k, raw) {
     if (k === 'esc') { if (c.input.text) { c.input.text = ''; draw(); } else { note('Tab = retour au menu.'); draw(); } return; }
     if (sl && (k === 'up' || k === 'down')) { sl.sel = Math.max(0, Math.min(sl.items.length - 1, sl.sel + (k === 'up' ? -1 : 1))); draw(); return; }
     if (sl && k === 'enter' && sl.items[sl.sel]) { const x = sl.items[sl.sel];
-      if (x.kind === 'term') { note(`${C.ma}${x.ins} n’existe qu’en terminal interactif. ${x.ins.startsWith('/') && provDriver(c.t.prov) === 'claudeAgent' ? 'Tape /terminal pour continuer cette conversation dans le vrai Claude Code.' : ''}${C.r}`); draw(); return; }
+      if (x.kind === 'term') { if (nativeCapable(c.t) && nativeSpec(c.t.prov, {})) { const t = c.t; c.input.text = ''; c.slash = null; closeChat(); return openNative(t, { autoType: x.ins, takeover: true }); } note(`${C.ma}${x.ins} n’existe qu’en terminal interactif (pas de terminal natif pour ce fournisseur).${C.r}`); draw(); return; }
       if (x.hint && c.input.text.trim() === x.ins.slice(0, c.input.text.trim().length) && !c.input.text.includes(' ')) { c.input.text = x.ins + ' '; draw(); return; }
       c.input.text = c.input.text.includes(' ') ? c.input.text : x.ins; return sendChat(); }
     if (k === 'enter') return sendChat();
@@ -1610,6 +1812,7 @@ function onKey(k, raw) {
     if (k === 'pgdn') { c.scroll = Math.max(0, c.scroll - Math.max(1, rows() - 10)); draw(); return; }
     if (k === 'up' && !c.input.text) { c.scroll += 3; draw(); return; }
     if (k === 'down' && !c.input.text) { c.scroll = Math.max(0, c.scroll - 3); draw(); return; }
+    if (k === 'C-t') { const t = c.t; if (!nativeCapable(t) || !nativeSpec(t.prov, {})) { note('Pas de terminal natif pour ce fournisseur.'); draw(); return; } closeChat(); return openNative(t, { takeover: true }); }
     if (k === 'C-x') return ask('Arrêter le tour en cours ?', 'Entrée/y = oui', () => stopThread(c.t));
     if (k === 'C-o') return linkThread(c.t), draw();
     if (k === 'C-c') { if (c.input.text) { c.input.text = ''; draw(); return; } note('Tab = retour au menu.'); draw(); return; }
@@ -1625,7 +1828,7 @@ function onKey(k, raw) {
     case 'pgdn': S.sel = Math.min(n - 1, S.sel + (rows() - 5)); break;
     case 'home': case 'g': S.sel = 0; break;
     case 'end': case 'G': S.sel = Math.max(0, n - 1); break;
-    case 'enter': case 'l': return openChat(cur());
+    case 'enter': case 'l': return nativeMode() ? openNative(cur()) : openChat(cur());
     case 'n': return startNew();
     case 'r': return renameCur();
     case 'a': return autoTitleCur();
@@ -1639,7 +1842,8 @@ function onKey(k, raw) {
     case 'A': S.archived = !S.archived; S.sel = 0; S.top = 0; refresh(); break;
     case '/': S.input = { label: '/', text: S.filter }; S.mode = 'search'; break;
     case 'tab': return reopenLast();
-    case 'v': S.focus = S.focus === 'hidden' ? 'list' : 'hidden'; break;
+    case 'v': return openChat(cur());
+    case 'V': S.focus = S.focus === 'hidden' ? 'list' : 'hidden'; break;
     case 'H': return openHermes();
     case 'P': return openProviders();
     case 'O': return openSettings();
@@ -1686,6 +1890,11 @@ function onData(d) {
   if (AUTO && (age < 400 || (age < 20000 && S.mode === 'list' && !S.picker && !S.form && !S.help && d.length >= 6 && /[\r\n]/.test(Buffer.from(d).toString('latin1'))))) return handBackToShell(d);
   if (age < 400) return; /* ignore la frappe anticipée (lancement manuel) */
   for (const [k, raw] of parseKeys(d)) { try { onKey(k, raw); } catch (e) { note(`${C.re}${String(e.message).slice(0, 150)}${C.r}`); draw(); } } }
+let streamSig = '';
+function streamTick() { if (S.mode !== 'chat' || !S.chat || S.confirm) return; const t = S.chat.t; if (!working(t)) { if (S.stream) { S.stream = null; streamSig = ''; } return; }
+  const items = loadStream(t.id); const sig = JSON.stringify(items.map(x => [x.type, x.status, (x.text || '').length, (x.outp || '').length]));
+  if (sig === streamSig && S.stream?.tid === t.id) return; streamSig = sig; S.stream = { tid: t.id, items }; S.chat.scroll = S.chat.scroll || 0; draw(); }
+setInterval(streamTick, 700);
 function startTimer() { clearInterval(refreshTimer); refreshTimer = setInterval(() => { if (S.confirm) return; if (S.mode === 'list') { refresh(); draw(); } else if (S.mode === 'hermes' && S.h?.sub !== 'pager') draw(); else if (S.mode === 'jobs' && !S.busy) jobsLoad(false); else if (S.mode === 'prov' && !S.busy) { provRefreshRows(); draw(); } else if (S.mode === 'chat') { try { S.act = loadActivity([S.chat.t.id]); S.todos.set(S.chat.t.id, loadTodos(S.chat.t.id)); } catch {} draw(); } }, 3000); }
 let quitting = false, refreshTimer = null;
 function restore() { try { out(E.bpOff + E.show + E.noalt); if (process.stdin.isTTY) process.stdin.setRawMode(false); } catch {} }
@@ -1734,12 +1943,16 @@ Couper le lancement au login : touch ~/.config/t3tui/off  (une fois : T3TUI=0)`)
     if (sub === 'once' || sub === 'dry') { const r = await ROT.tick({ dry: sub === 'dry', log }); if (r.skipped) console.log('rotation inactive : ' + r.skipped); else if (!r.actions.length) console.log(`rien à faire (santé ${r.health})`); return 0; }
     if (sub === 'simulate') { const [acct, state = 'limited', min = 15] = rest.slice(1); if (!acct || !/^(limited|ok)$/.test(state)) { console.error('usage: t3tui rotor simulate ACCOUNT limited|ok [MINUTES]'); return 2; } ROT.simulate(acct, state, min); console.log(`simulation : ${acct} ${state} pendant ${min} min`); return 0; }
     if (sub === 'clear') { ROT.clearSim(rest[1]); console.log('simulations effacées'); return 0; }
+    if (sub === 'move') { if (!rest[1] || !rest[2]) { console.log('usage: t3tui rotor move THREAD PROVIDER'); return 2; } await ROT.moveThread(rest[1], rest[2]); console.log(`${rest[1]} -> ${rest[2]}`); return 0; }
     if (sub === 'clear-limit') { ROT.clearLimit(rest[1]); console.log('limites mémorisées effacées'); return 0; }
     if (sub === 'events') { for (const e of ROT.eventsFor(rest[1] || null, Number(rest[2] || 20)).reverse()) console.log(`${e.ts} ${e.kind} ${e.thread} ${e.from} -> ${e.to || '-'} · ${e.reason || ''}${e.resent ? ' · renvoyé' : ''}`); return 0; }
     const rot = ROT.loadRotation(); const h = ROT.health(rest.includes('--fresh'), rot); const st = ROT.loadState();
-    console.log(`rotation ${rot.missing ? 'non configurée' : rot.enabled ? 'active' : 'coupée'} · santé ${h.ok ? 'ok' : h.error || '?'}${h.stale ? ' (ancienne)' : ''}`);
+    console.log(`rotation ${rot.missing ? 'non configurée' : rot.enabled ? 'active' : 'coupée'} · santé ${h.ok ? (h.stale && h.ageSec ? `PÉRIMÉE (dernier relevé il y a ${ROT.ageLabel(h.ageSec)})` : 'ok') : h.error || '?'}${h.ok ? '' : h.stale ? ' (ancienne)' : ''}`);
+    if (h.ok && h.stale) console.log(`  ⚠ le relevé du proxy de comptes n’est plus mis à jour : 5 h / semaine inconnus (ce n’est PAS une connexion expirée). ${LC().healthHostDefault || rot.health?.host || 'L’hôte du proxy'} doit être débloqué (voir t3tui doctor).`);
+    for (const px of await ROT.proxyProbe()) if (!px.up) console.log(`  ✗ proxy de comptes ${px.origin} injoignable (${px.err}) — les comptes ${px.providers.join(', ')} ne peuvent pas répondre tant qu’il est arrêté`);
     const tzOpt = LC().timezone ? { timeZone: LC().timezone } : {};
-    for (const [i, c] of (rot.chain || []).entries()) { const a = ROT.acctStatus(c.account, h, st, rot); console.log(`${i === 0 ? '★' : i + 1} ${c.provider.padEnd(14)} ${String(c.account).padEnd(6)} ${a.ok ? 'ok ' : 'NON'} ${a.why}${a.until ? ' · reset ' + new Date(a.until * 1000).toLocaleString('fr-FR', tzOpt) : ''}${ROT.denyReason(c.account, rot) ? ' [exclu]' : ''}`); }
+    for (const [i, c] of (rot.chain || []).entries()) { const a = ROT.acctStatus(c.account, h, st, rot); console.log(`${i === 0 ? '★' : i + 1} ${c.provider.padEnd(14)} ${String(c.account).padEnd(6)} ${a.ok ? 'ok ' : 'NON'} ${a.why}${a.until ? ' · reset ' + new Date(a.until * 1000).toLocaleString('fr-FR', tzOpt) : ''}${c.provider !== 'claudeAgent' && ROT.denyReason(c.account, rot) ? ' [exclu]' : ''}${c.provider === 'claudeAgent' ? ' (connexion locale de ce Mac)' : ''}`); }
+    try { const TR = await import('./lib/term-rescue.mjs'); const ls = TR.loginStatus(); console.log(`connexion locale Claude : ${ls.claude || 'AUCUNE (claude auth login nécessaire)'} · Codex : ${ls.codex || 'inconnu'} (un seul compte ChatGPT, rien à basculer)`); const tw = Object.entries(st.term || {}); if (tw.length) console.log(`terminaux suivis : ${tw.map(([k, v]) => `${k.split(':')[0]} ${v.state}${v.until ? ' jusqu’à ' + new Date(v.until * 1000).toLocaleTimeString('fr-FR', tzOpt) : ''}`).join(', ')}`); } catch {}
     const mv = Object.entries(st.moved || {}); if (mv.length) console.log(`${mv.length} session(s) basculée(s) : ${mv.map(([t, m]) => `${t.slice(0, 16)} ${m.orig}→${m.to}`).join(', ')}`);
     return 0;
   }
@@ -1759,6 +1972,8 @@ Couper le lancement au login : touch ~/.config/t3tui/off  (une fois : T3TUI=0)`)
       if (rest.includes('--fleet')) REL.fleet(APPDIR, FLEET); }
     ok(fs.existsSync(DB), `base T3 ${DB}`); ok(!!token(), `jeton ${TOKEN_FILE}`);
     try { await loadProviders(); ok(PROVIDERS.length > 0, `RPC T3 OK, ${PROVIDERS.length} fournisseurs`); } catch (e) { ok(false, 'RPC T3: ' + e.message); }
+    { const hh = ROT.health(true); if (hh.ok) ok(!hh.stale, `relevé des comptes Claude (${ROT.loadRotation().health?.host || 'local'}) ${hh.stale ? `PÉRIMÉ depuis ${ROT.ageLabel(hh.ageSec)} — le poller du proxy est bloqué` : 'à jour'}`); else if (!ROT.loadRotation().missing) ok(false, `relevé des comptes : ${hh.error}`);
+      for (const px of await ROT.proxyProbe()) ok(px.up, `proxy de comptes ${px.origin} ${px.up ? 'répond' : `INJOIGNABLE (${px.err}) → ${px.providers.length} compte(s) Claude hors service`}`); }
     for (const k of ['claude', 'codex', 'hermes', ...(LC().localModelProviderId ? ['unlock'] : [])]) { const p = defaultProvider(k); ok(!!p, `${k}: ${p ? `${p.id} · ${modelFor(k, p)}` : 'absent'}`); }
     return 0;
   }

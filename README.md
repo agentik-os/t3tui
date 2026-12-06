@@ -50,7 +50,7 @@ Copy [`config/local.example.json`](config/local.example.json) to `~/.config/t3tu
 
 `n` starts Claude (a T3 thread), a native Claude terminal, Codex, Hermès, every other provider T3 has enabled, a T3-held shell, or a local shell. Details and the feature matrix: [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
-In a thread: `/model`, `/plan`, `/mode`, `/effort`, `/approve`, `/deny`, `/mcp`, `/terminal` (Claude).
+In a thread: `/model`, `/plan`, `/mode`, `/effort`, `/approve`, `/deny`, `/mcp`, `/compte` (switch account), `/terminal` (Claude). Enter opens the native CLI, `v` the chat view.
 
 ## Settings
 
