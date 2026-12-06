@@ -1,0 +1,17 @@
+{
+  "name": "t3tui",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "description": "Terminal client for the T3 Code agent server",
+  "bin": {
+    "t3tui": "bin/t3tui"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/check-syntax.mjs",
+    "test": "node --test"
+  }
+}

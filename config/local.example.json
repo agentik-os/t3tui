@@ -1,0 +1,30 @@
+{
+  "defaultClaudeProvider": null,
+  "preferredProject": "",
+  "fleet": [],
+  "hermesReadOnlyHostPattern": "",
+  "timezone": "",
+  "prefix": "",
+  "runtimeSourceLabel": "registry",
+  "localModelProviderId": "",
+  "localModelLabel": "Local model",
+  "localModelModelPattern": "",
+  "seat": {
+    "namePattern": "^[a-z][a-z0-9-]{0,32}$",
+    "emailDomain": "",
+    "proxyOrigin": "http://127.0.0.1:8790",
+    "authToken": ""
+  },
+  "rotationDeny": {},
+  "healthHostDefault": "",
+  "jobs": null,
+  "launchd": {
+    "rotorLabel": "com.t3tui.rotor",
+    "tunnelLabel": "com.t3tui.seat-tunnel",
+    "somaxconnLabel": "com.t3tui.sysctl-somaxconn"
+  },
+  "paths": {
+    "runtimeDb": "",
+    "seatsDir": ""
+  }
+}

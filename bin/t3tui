@@ -1,0 +1,19 @@
+#!/bin/zsh
+# t3tui launcher — finds Node >= 22 and runs t3tui.mjs (works from a symlink)
+emulate -L zsh
+# When this launcher is a symlink in <prefix>/bin, remember that prefix for this process.
+if [[ -z ${T3TUI_PREFIX:-} ]]; then
+  invoked=$0
+  [[ $invoked == /* ]] || invoked=$PWD/$invoked
+  if [[ -L $invoked && ${invoked:h:t} == bin ]]; then
+    export T3TUI_PREFIX=${invoked:h:h}
+  fi
+fi
+DIR=${${0:A}:h:h}
+setopt local_options null_glob
+fnm_node=($HOME/.local/share/fnm/aliases/default/bin/node $HOME/.fnm/aliases/default/bin/node $HOME/.local/share/fnm/node-versions/*/installation/bin/node $HOME/.fnm/node-versions/*/installation/bin/node)
+for n in ${T3TUI_NODE:-} $HOME/.local/node/bin/node $fnm_node /opt/homebrew/bin/node /usr/local/bin/node ${commands[node]:-}; do
+  [[ -n $n && -x $n ]] && { NODE=$n; break; }
+done
+[[ -n ${NODE:-} ]] || { print -u2 "t3tui: node introuvable (Node 22+ requis)"; exit 127; }
+exec "$NODE" "$DIR/t3tui.mjs" "$@"
