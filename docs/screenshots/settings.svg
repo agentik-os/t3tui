@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360">
+  <rect width="800" height="360" fill="#1c1c1c"/>
+  <text x="24" y="40" fill="#7fdbca" font-family="ui-monospace,monospace" font-size="16">T3 · settings</text>
+  <text x="24" y="80" fill="#ddd" font-family="ui-monospace,monospace" font-size="14">▸ Mode de permission des nouveaux fils    full-access</text>
+  <text x="24" y="108" fill="#888" font-family="ui-monospace,monospace" font-size="14">  Fournisseur et modèle par défaut          —</text>
+  <text x="24" y="320" fill="#888" font-family="ui-monospace,monospace" font-size="12">placeholder — replace with a terminal screenshot</text>
+</svg>
