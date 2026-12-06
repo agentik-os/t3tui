@@ -1,0 +1,22 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: syntax
+        run: node scripts/check-syntax.mjs
+      - name: shell and python syntax
+        run: |
+          bash -n install/install.sh bin/t3tui scripts/new-public-snapshot.sh
+          python3 -m py_compile install/lib/settings.py lib/seat-health.py lib/tabproxy.py scripts/check-public-tree.py
+      - name: tests
+        run: node --test
+      - name: public tree
+        run: python3 scripts/check-public-tree.py
