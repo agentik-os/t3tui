@@ -6,3 +6,5 @@ __pycache__/
 install/profiles/local/
 config/local.json
 .secret-scan/
+*.bak-*
+.scratch/

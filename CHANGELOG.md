@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.4
+
+- **T3 Switcher is in the repository.** `switcher/` holds the macOS multi-machine window (one tab per T3 server, online dots, `⌘1`–`⌘9`, pairing, menu-bar item) with a build script, English UI and a configurable machines list (`machines.json`, `$T3SWITCHER_MACHINES`, or the Add machine sheet). No host is compiled in. `switcher/scripts/test-machines.sh` tests the machines file without opening a window.
+- **Native terminals for more providers.** Enter and `/terminal` open the vendor CLI for Grok Build (legacy ACP driver, `grok --resume`), OpenCode (`opencode --session`) and, for new sessions, Kiro and Pi, as soon as that CLI is on the PATH. `nativeCli` in `local.json` adds or overrides any provider by instance id or driver (`lib/native-cli.mjs`, `docs/PROVIDERS.md`).
+- Command parity table per provider for t3tui and T3 Switcher (`docs/PROVIDERS.md`).
+- The repository no longer tracks `*.bak-*` files.
+
 ## 0.6.3
 
 - Tab in a native terminal returns to the menu after 200 ms instead of 350 ms (Tab Tab still sends a real tab).

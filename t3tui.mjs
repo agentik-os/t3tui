@@ -14,11 +14,12 @@ import * as ROT from './lib/rotor.mjs';
 import * as MB from './lib/mbjobs.mjs';
 import * as REL from './lib/release.mjs';
 import { loadLocal } from './lib/local-config.mjs';
+import { buildNative } from './lib/native-cli.mjs';
 import * as SET from './lib/t3settings.mjs';
 import { spawnSync } from 'node:child_process';
 const UTF8 = new StringDecoder('utf8');
 
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 const APPDIR = path.dirname(fileURLToPath(import.meta.url));
 const TABPROXY = path.join(APPDIR, 'lib/tabproxy.py');
 const PY = ['/usr/bin/python3', '/opt/homebrew/bin/python3'].find(p => fs.existsSync(p));
@@ -917,7 +918,7 @@ function hermesSessions(p) {
 }
 const hprof = () => { const h = S.h; const ps = hItems(); return ps[h.sel]; };
 const GRP_FILE = path.join(CFGDIR, 'hermes-groups.json'); let GRP = { m: -1, map: new Map() };
-function hermesGroupMap() { // ~/.config/t3tui/hermes-groups.json : { "1 Direction & orchestration": ["agk-director", …], … }
+function hermesGroupMap() { // ~/.config/t3tui/hermes-groups.json : { "1 Direction & orchestration": ["director", …], … }
   try { const st = fs.statSync(GRP_FILE); if (st.mtimeMs !== GRP.m) { const j = JSON.parse(fs.readFileSync(GRP_FILE, 'utf8')); const map = new Map(); for (const [g, ns] of Object.entries(j)) if (Array.isArray(ns)) for (const n of ns) map.set(n, g); GRP = { m: st.mtimeMs, map }; } } catch { GRP = { m: -1, map: new Map() }; }
   return GRP.map;
 }
@@ -1167,7 +1168,8 @@ function nativeSpec(provId, o = {}) {
     return { bin: b, args, label: 'Codex' }; }
   if (drv === 'acpRegistry' && /hermes/i.test(provId) && HERMES) { const prof = hermesProfileOf(provId);
     return { bin: HERMES, args: [...(prof ? ['-p', prof] : []), ...(o.sid ? ['--resume', o.sid] : [])], label: prof ? `Hermès ${prof}` : 'Hermès', afterMsg: o.sid ? '' : (o.msg || '') }; }
-  return null;
+  // Grok Build (legacy), OpenCode, Kiro, Pi… or whatever local.json "nativeCli" describes (lib/native-cli.mjs)
+  return drv ? buildNative(drv, provId, LC().nativeCli, which, o) : null;
 }
 const nativeCmd = sp => `exec ${[sp.bin, ...sp.args].map(shq).join(' ')}`;
 function nativeSidOf(t) {

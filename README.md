@@ -8,7 +8,18 @@ T3 Code is MIT, Copyright 2026 T3 Tools Inc. t3tui is MIT as well. See [NOTICE](
 
 ![Settings placeholder](docs/screenshots/settings.svg)
 
+![T3 Switcher placeholder](docs/screenshots/switcher.svg)
+
 Replace the SVGs in `docs/screenshots/` with terminal captures when you have them.
+
+## What is in this repository
+
+| Part | Where | What it is |
+|---|---|---|
+| t3tui | `t3tui.mjs`, `lib/` | terminal session menu: sessions, native Claude / Codex / Hermès terminals, `/compte`, account rotation, settings, live stream |
+| T3 Switcher | `switcher/` | macOS app, several T3 servers in one window, one tab per machine ([switcher/README.md](switcher/README.md)) |
+| Installer | `install/` | per-machine profile, login hook, launchd rotor |
+| Docs | `docs/` | providers and command parity, settings, jobs, design |
 
 ## Install
 
@@ -52,6 +63,14 @@ Copy [`config/local.example.json`](config/local.example.json) to `~/.config/t3tu
 
 In a thread: `/model`, `/plan`, `/mode`, `/effort`, `/approve`, `/deny`, `/mcp`, `/compte` (switch account), `/terminal` (Claude). Enter opens the native CLI, `v` the chat view.
 
+## T3 Switcher (macOS)
+
+```sh
+cd switcher && ./scripts/build.sh      # installs ~/Applications/T3 Switcher.app
+```
+
+One window, one tab per machine, each tab is that machine’s T3 over Tailscale. Put your machines in `~/.config/t3switcher/machines.json` (see `switcher/machines.example.json`) or add them in the app. [switcher/README.md](switcher/README.md).
+
 ## Settings
 
 `O` in the list, or:
@@ -81,6 +100,7 @@ t3tui update --push host…     # send the bundle and update those hosts
 - `t3tui.mjs` — the menu
 - `lib/` — rotation, optional jobs, release, settings, local config
 - `install/` — installer and `profiles/example.env`
+- `switcher/` — T3 Switcher, the macOS multi-machine app (`switcher/scripts/build.sh`)
 - `docs/` — providers, settings, jobs, publishing
 
 Design notes: [docs/DESIGN.md](docs/DESIGN.md). Publishing a public repository from a clean snapshot: [docs/PUBLISHING.md](docs/PUBLISHING.md).

@@ -16,6 +16,7 @@
     "authToken": ""
   },
   "rotationDeny": {},
+  "nativeCli": {},
   "healthHostDefault": "",
   "jobs": null,
   "launchd": {

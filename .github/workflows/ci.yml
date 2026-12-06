@@ -20,3 +20,11 @@ jobs:
         run: node --test
       - name: public tree
         run: python3 scripts/check-public-tree.py
+  switcher:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: machines file tests
+        run: switcher/scripts/test-machines.sh
+      - name: build
+        run: switcher/scripts/build.sh --no-install
