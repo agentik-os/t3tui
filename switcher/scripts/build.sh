@@ -19,8 +19,8 @@ cat > "$APP/Contents/Info.plist" <<PL
 <key>CFBundleExecutable</key><string>T3Switcher</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>${T3SWITCHER_VERSION:-1.1.0}</string>
-<key>CFBundleVersion</key><string>${T3SWITCHER_VERSION:-1.1.0}</string>
+<key>CFBundleShortVersionString</key><string>${T3SWITCHER_VERSION:-1.1.1}</string>
+<key>CFBundleVersion</key><string>${T3SWITCHER_VERSION:-1.1.1}</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

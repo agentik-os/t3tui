@@ -19,7 +19,7 @@ import * as SET from './lib/t3settings.mjs';
 import { spawnSync } from 'node:child_process';
 const UTF8 = new StringDecoder('utf8');
 
-const VERSION = '0.6.4';
+const VERSION = '0.6.5';
 const APPDIR = path.dirname(fileURLToPath(import.meta.url));
 const TABPROXY = path.join(APPDIR, 'lib/tabproxy.py');
 const PY = ['/usr/bin/python3', '/opt/homebrew/bin/python3'].find(p => fs.existsSync(p));

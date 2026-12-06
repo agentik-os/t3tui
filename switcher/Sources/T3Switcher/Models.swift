@@ -46,24 +46,38 @@ final class Page: NSObject, ObservableObject, Identifiable, WKNavigationDelegate
     func load(_ url: URL) { webView.load(URLRequest(url: url)) }
     func reload() { webView.reload() }
 
+    fileprivate var popups: [PopupBridge] = []
+    fileprivate func retainPopup(_ p: PopupBridge) { popups.append(p) }
+    fileprivate func releasePopup(_ p: PopupBridge) { popups.removeAll { $0 === p } }
+
     nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
-        let isLinkClick = navigationAction.navigationType == .linkActivated
         Task { @MainActor in
             guard let url, let scheme = url.scheme else { decisionHandler(.allow); return }
             if ["about", "blob", "data"].contains(scheme) { decisionHandler(.allow); return }
+            // MCP Sign in and other OAuth buttons often navigate with type `.other`, not a link click.
+            // Previously those were cancelled silently, so the button appeared to do nothing.
+            if OffTailnet.isExternalHTTP(url) {
+                OffTailnet.openInDefaultBrowser(url)
+                decisionHandler(.cancel)
+                return
+            }
             if let host = url.host, TailnetURL.isAllowedHost(host) { decisionHandler(.allow); return }
-            if isLinkClick, scheme == "https" || scheme == "http" { NSWorkspace.shared.open(url) }
             decisionHandler(.cancel)
         }
     }
 
-    /// Pop-ups stay in this machine's webview (T3 already has its own session tabs). External hosts go to the browser.
+    /// window.open / target=_blank: keep tailnet T3 pages in this machine's webview,
+    /// but never swallow OAuth popups. about:blank popups are bridged until the real
+    /// URL appears, then off-tailnet URLs go to the default browser.
     nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let url = navigationAction.request.url
-        Task { @MainActor in
-            guard let url else { return }
-            if let host = url.host, TailnetURL.isAllowedHost(host) {
+        if let url, OffTailnet.isExternalHTTP(url) {
+            Task { @MainActor in OffTailnet.openInDefaultBrowser(url) }
+            return nil
+        }
+        if let url, let host = url.host, TailnetURL.isAllowedHost(host), !OffTailnet.isAuthFlow(url) {
+            Task { @MainActor in
                 if let m = self.store?.machines.first(where: { URL(string: $0.url)?.host?.lowercased() == host.lowercased() }),
                    m.id != self.machineID {
                     self.store?.select(machine: m)
@@ -71,11 +85,24 @@ final class Page: NSObject, ObservableObject, Identifiable, WKNavigationDelegate
                 } else {
                     self.load(url)
                 }
-            } else if url.scheme == "https" || url.scheme == "http" {
-                NSWorkspace.shared.open(url)
+            }
+            return nil
+        }
+        // about:blank, missing URL, or a tailnet OAuth start: keep a hidden webview
+        // so the scripted navigation can fire, then hand the external URL to the browser.
+        let bridge = PopupBridge(configuration: configuration, owner: self)
+        Task { @MainActor in
+            self.retainPopup(bridge)
+            if let url, url.scheme?.lowercased() != "about" {
+                if OffTailnet.isExternalHTTP(url) {
+                    OffTailnet.openInDefaultBrowser(url)
+                    self.releasePopup(bridge)
+                } else {
+                    bridge.webView.load(URLRequest(url: url))
+                }
             }
         }
-        return nil
+        return bridge.webView
     }
 
     nonisolated func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) {
@@ -91,6 +118,49 @@ final class Page: NSObject, ObservableObject, Identifiable, WKNavigationDelegate
         }
     }
 }
+
+
+/// Resolves window.open(about:blank) and tailnet OAuth start pages, then opens the
+/// real provider URL in the default browser so the callback can return to T3.
+final class PopupBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let webView: WKWebView
+    weak var owner: Page?
+
+    init(configuration: WKWebViewConfiguration, owner: Page) {
+        self.webView = WKWebView(frame: .zero, configuration: configuration)
+        self.owner = owner
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+    }
+
+    nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        Task { @MainActor in
+            guard let url else { decisionHandler(.allow); return }
+            if OffTailnet.isExternalHTTP(url) {
+                OffTailnet.openInDefaultBrowser(url)
+                decisionHandler(.cancel)
+                if let owner { owner.releasePopup(self) }
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let url = navigationAction.request.url
+        if let url, OffTailnet.isExternalHTTP(url) {
+            Task { @MainActor in
+                OffTailnet.openInDefaultBrowser(url)
+                if let owner { owner.releasePopup(self) }
+            }
+            return nil
+        }
+        return nil
+    }
+}
+
 
 enum Presence { case unknown, online, offline }
 
@@ -303,9 +373,13 @@ final class Store: ObservableObject {
         }
         let low = (text + " " + path + " " + title).lowercased()
         let state: String
+        // "failed to start" is too broad: the T3 shell often shows "MCP server X failed to start"
+        // on an already-paired home screen, which used to abort pairing checks.
         if low.contains("invalid pairing token") { state = "invalid-token" }
-        else if low.contains("failed to start") { state = "failed" }
-        else if path.hasPrefix("/pair") || low.contains("pair with this environment") || low.contains("pairing token") { state = "pairing-screen" }
+        else if path.hasPrefix("/pair") || low.contains("pair with this environment") || low.contains("this pairing link") {
+            if low.contains("expired") || low.contains("invalid pairing") { state = "invalid-token" }
+            else { state = "pairing-screen" }
+        }
         else if page.webView.isLoading && text.isEmpty { state = "loading" }
         else if !host.isEmpty { state = "paired" }
         else { state = "loading" }

@@ -5,6 +5,7 @@ A native macOS window (SwiftUI + WKWebView) that puts the [T3 Code](https://gith
 - One persistent web view per machine, so switching is instant and each T3 keeps its own session and login.
 - T3 already lists its sessions, threads, diffs and its terminal drawer, so the app does not add a second session list. Everything T3 can do in the browser works here, including the provider slash-command menu and the terminal drawer where the vendor CLIs (Claude Code, Codex, Hermès, …) run natively.
 - Only Tailscale hosts are loaded (`*.ts.net`, Tailscale CGNAT addresses, `localhost`, bare MagicDNS names). Any other link opens in your browser. No telemetry.
+- MCP and other OAuth Sign in buttons open the provider in the default browser. The T3 server keeps the callback on `/mcp-oauth-callback` (localhost or the tailnet host); the app does not navigate away from the T3 UI.
 - Rename, pair, reload and remove are in the tab’s context menu. `⌘⇧P` opens a pairing link, `⌘⇧N` adds a machine, a menu-bar item lists the machines.
 
 ![T3 Switcher placeholder](../docs/screenshots/switcher.svg)

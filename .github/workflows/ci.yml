@@ -26,5 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: machines file tests
         run: switcher/scripts/test-machines.sh
+      - name: MCP Sign-in routing tests
+        run: switcher/scripts/test-offtailnet.sh
       - name: build
         run: switcher/scripts/build.sh --no-install

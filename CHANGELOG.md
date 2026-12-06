@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- **T3 Switcher: MCP Sign in.** Off-tailnet http(s) URLs (OAuth Sign in, `window.open`, `target=_blank`, or a scripted navigation) open in the default browser. The T3 callback on `/mcp-oauth-callback` stays in the app. A “MCP server failed to start” line on the home screen is no longer treated as a pairing failure.
+
 ## 0.6.4
 
 - **T3 Switcher is in the repository.** `switcher/` holds the macOS multi-machine window (one tab per T3 server, online dots, `⌘1`–`⌘9`, pairing, menu-bar item) with a build script, English UI and a configurable machines list (`machines.json`, `$T3SWITCHER_MACHINES`, or the Add machine sheet). No host is compiled in. `switcher/scripts/test-machines.sh` tests the machines file without opening a window.
